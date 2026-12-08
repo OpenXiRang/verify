@@ -132,3 +132,54 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/tools/spike/bin:$HOME/tools/bsc/bin:$PATH"
           python3 run_all.py --profiles difftest,multiarch,lightsss,difftest_la
+
+  formal:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install base Python dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl python3-yaml python3-ruamel.yaml
+      - name: Cache oss-cad-suite formal tools
+        id: oss-cad-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/tools/oss-cad-suite
+          key: oss-cad-suite-20261208-${{ runner.os }}
+      - name: Install oss-cad-suite if not cached
+        if: steps.oss-cad-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/tools
+          curl -fsSL -o /tmp/oss-cad-suite.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-08/oss-cad-suite-linux-x64-20261208.tgz
+          tar -xzf /tmp/oss-cad-suite.tgz -C ~/tools
+          rm -f /tmp/oss-cad-suite.tgz
+      - name: Cache BSC compiler
+        id: bsc-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/tools/bsc
+          key: bsc-2026.07.1-${{ runner.os }}
+      - name: Install BSC if not cached
+        if: steps.bsc-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/tools/bsc
+          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2026.07.1/bsc-2026.07.1-ubuntu-26.04.tar.gz
+          tar -xzf /tmp/bsc.tar.gz -C ~/tools/bsc --strip-components=1
+          rm -f /tmp/bsc.tar.gz
+      - name: Clone OpenXiRang formal target IPs and deps
+        run: |
+          set -euo pipefail
+          mkdir -p ~/xr/repos
+          git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
+          for r in hwcore amba efuse gic ipmi nvme apic acpi; do
+            git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
+          done
+      - name: Run SBY BMC formal verification suite
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"
+          python3 run_all.py --profiles formal_sim_ip

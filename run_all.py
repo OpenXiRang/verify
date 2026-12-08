@@ -28,17 +28,18 @@ SUITES: dict[str, list[str]] = {
     "bench": [sys.executable, str(ROOT / "bench/run_nscscc_perf.py")],
     "lightsss": [sys.executable, str(ROOT / "difftest/run_lightsss.py")],
     "difftest_la": [sys.executable, str(ROOT / "difftest/difftest_loongarch.py")],
+    "formal_sim_ip": [sys.executable, str(ROOT / "formal/run_sim_ip_formal.py")],
 }
 
 PRESETS: dict[str, list[str]] = {
     "fast": [
         "vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx",
-        "rtthread", "difftest", "multiarch", "lightsss", "difftest_la",
+        "rtthread", "difftest", "multiarch", "lightsss", "difftest_la", "formal_sim_ip",
     ],
     "all": [
         "vhdl", "opensbi", "rustsbi", "drivers", "linux", "linux_nommu", "freebsd",
         "freertos", "threadx", "rtthread", "nuttx", "zephyr",
-        "difftest", "multiarch", "bench", "lightsss", "difftest_la",
+        "difftest", "multiarch", "bench", "lightsss", "difftest_la", "formal_sim_ip",
     ],
 }
 
