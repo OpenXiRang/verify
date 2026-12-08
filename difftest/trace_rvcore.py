@@ -4,6 +4,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 
 
 def run_rvcore_trace(hexf: pathlib.Path, tohost: int, halt_pc: int, work: pathlib.Path) -> list[dict]:

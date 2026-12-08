@@ -10,7 +10,7 @@ jobs:
   vhdl:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install GHDL and NVC 1.23.1
         run: |
           set -euo pipefail
@@ -24,7 +24,7 @@ jobs:
   sbi-drivers:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install QEMU, U-Boot, and RISC-V cross toolchain
         run: |
           set -euo pipefail
@@ -36,7 +36,7 @@ jobs:
   rtos:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install QEMU, NuttX/Zephyr build tools, and bare-metal RISC-V toolchain
         run: |
           set -euo pipefail
@@ -48,7 +48,7 @@ jobs:
   linux-apps:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install QEMU, Linux cross GCC, and rootfs tools
         run: |
           set -euo pipefail
@@ -60,15 +60,15 @@ jobs:
   difftest:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install QEMU, Verilator, and RISC-V toolchains
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-system-arm qemu-system-mips qemu-system-x86 verilator gdb-multiarch gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-yaml
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-system-arm qemu-system-mips qemu-system-x86 qemu-system-misc verilator gdb-multiarch gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-yaml python3-ruamel.yaml
       - name: Build and cache Spike RISC-V ISA Simulator
         id: spike-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/tools/spike
           key: spike-v1-${{ runner.os }}
