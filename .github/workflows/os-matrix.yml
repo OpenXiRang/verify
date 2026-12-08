@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-misc qemu-system-arm qemu-system-mips qemu-system-x86 u-boot-qemu opensbi gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf binutils-riscv64-linux-gnu binutils-riscv64-unknown-elf verilator gdb-multiarch ghdl cmake ninja-build device-tree-compiler gperf bison flex kconfig-frontends genromfs cpio python3-pip python3-yaml xz-utils unzip bc libssl-dev libelf-dev curl
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-system-arm qemu-system-mips qemu-system-x86 u-boot-qemu opensbi gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf binutils-riscv64-linux-gnu binutils-riscv64-unknown-elf verilator gdb-multiarch ghdl cmake ninja-build device-tree-compiler gperf bison flex kconfig-frontends genromfs cpio python3-pip python3-yaml xz-utils unzip bc libssl-dev libelf-dev curl
           curl -fsSL -o /tmp/nvc.deb https://github.com/nickg/nvc/releases/download/r1.23.1/nvc_1.23.1-1_amd64_ubuntu-26.04.deb
           sudo apt-get install -y --no-install-recommends /tmp/nvc.deb
       - name: Cache Spike simulator
@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get install -y --no-install-recommends device-tree-compiler libboost-regex-dev libboost-system-dev
-          git clone --depth=1 https://github.com/riscv-software-src/riscv-isa-sim.git /tmp/spike-src
+          git clone --depth=1 --recursive https://github.com/riscv-software-src/riscv-isa-sim.git /tmp/spike-src
           mkdir -p /tmp/spike-src/build
           cd /tmp/spike-src/build
           ../configure --prefix="$HOME/tools/spike"
