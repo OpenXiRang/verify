@@ -95,7 +95,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ~/tools/bsc
-          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2025.07/bsc-2025.07-ubuntu-24.04-x86_64.tar.gz
+          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2026.07.1/bsc-2026.07.1-ubuntu-26.04.tar.gz
           tar -xzf /tmp/bsc.tar.gz -C ~/tools/bsc --strip-components=1
       - name: Run rvcore RVFI vs Spike vs QEMU Difftest and Multi-Arch Difftest
         run: |

@@ -47,7 +47,7 @@ jobs:
           for r in hwcore amba rvcore rvfi aacore lacore micore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
-          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2025.07/bsc-2025.07-ubuntu-24.04-x86_64.tar.gz
+          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2026.07.1/bsc-2026.07.1-ubuntu-26.04.tar.gz
           tar -xzf /tmp/bsc.tar.gz -C ~/tools/bsc --strip-components=1
       - name: Run full verification matrix
         run: |

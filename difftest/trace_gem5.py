@@ -15,6 +15,7 @@ system.clk_domain = SrcClockDomain(clock="1GHz", voltage_domain=VoltageDomain())
 system.mem_mode = "timing"
 system.mem_ranges = [AddrRange("512MB")]
 system.cpu = RiscvTimingSimpleCPU()
+system.cpu.isa = [RiscvISA(riscv_type="RV32")]
 system.membus = SystemXBar()
 system.cpu.icache_port = system.membus.cpu_side_ports
 system.cpu.dcache_port = system.membus.cpu_side_ports
@@ -30,7 +31,7 @@ system.cpu.workload = process
 system.cpu.createThreads()
 root = Root(full_system=False, system=system)
 m5.instantiate()
-m5.simulate(50000000)
+m5.simulate(2000000)
 """
 
 
@@ -44,7 +45,7 @@ def run_gem5_trace(elf: pathlib.Path, halt_pc: int, work: pathlib.Path) -> list[
     res = subprocess.run(
         [
             str(gem5), "-d", str(work / "m5out"),
-            "--debug-flags=ExecEnable,ExecPC,ExecResult,ExecRegs",
+            "--debug-flags=Exec",
             str(cfg), str(elf),
         ],
         capture_output=True, text=True, timeout=60,
