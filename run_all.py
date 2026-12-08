@@ -25,13 +25,20 @@ SUITES: dict[str, list[str]] = {
     "difftest": [sys.executable, str(ROOT / "difftest/difftest.py"), "--engines", "rvcore,spike,qemu"],
     "difftest_gem5": [sys.executable, str(ROOT / "difftest/difftest.py"), "--engines", "rvcore,spike,qemu,gem5"],
     "multiarch": [sys.executable, str(ROOT / "difftest/difftest_multiarch.py")],
+    "bench": [sys.executable, str(ROOT / "bench/run_nscscc_perf.py")],
+    "lightsss": [sys.executable, str(ROOT / "difftest/run_lightsss.py")],
+    "difftest_la": [sys.executable, str(ROOT / "difftest/difftest_loongarch.py")],
 }
 
 PRESETS: dict[str, list[str]] = {
-    "fast": ["vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx", "rtthread", "difftest", "multiarch"],
+    "fast": [
+        "vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx",
+        "rtthread", "difftest", "multiarch", "lightsss", "difftest_la",
+    ],
     "all": [
         "vhdl", "opensbi", "rustsbi", "drivers", "linux", "linux_nommu", "freebsd",
-        "freertos", "threadx", "rtthread", "nuttx", "zephyr", "difftest", "multiarch",
+        "freertos", "threadx", "rtthread", "nuttx", "zephyr",
+        "difftest", "multiarch", "bench", "lightsss", "difftest_la",
     ],
 }
 

@@ -57,6 +57,18 @@ jobs:
       - name: Run Linux SMP + BusyBox + POSIX-RT + tgoskits + IObench + Modbus suites
         run: python3 run_all.py --profiles linux
 
+  bench:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU user-mode and RISC-V Linux cross toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu qemu-user
+      - name: Run 20 NSCSCC performance benchmarks
+        run: python3 run_all.py --profiles bench
+
   difftest:
     runs-on: ubuntu-26.04
     steps:
@@ -65,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-system-arm qemu-system-mips qemu-system-x86 qemu-system-misc verilator gdb-multiarch gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-yaml python3-ruamel.yaml
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-system-arm qemu-system-mips qemu-system-x86 qemu-system-misc verilator gdb-multiarch gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-yaml python3-ruamel.yaml bison flex
       - name: Build and cache Spike RISC-V ISA Simulator
         id: spike-cache
         uses: actions/cache@v6
@@ -83,6 +95,23 @@ jobs:
           ../configure --prefix="$HOME/tools/spike"
           make -j"$(nproc)"
           make install
+      - name: Cache la32-nemu reference interpreter
+        id: la32-nemu-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/tools/la32-nemu
+          key: la32-nemu-v1-${{ runner.os }}
+      - name: Build la32-nemu if not cached
+        if: steps.la32-nemu-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://github.com/ImpLoong/la32r-nemu.git /tmp/la32r-nemu-src
+          cd /tmp/la32r-nemu-src/NEMU
+          export NEMU_HOME="$PWD"
+          GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@localhost make la32-reduced-ref_defconfig
+          GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@localhost make -j"$(nproc)"
+          mkdir -p ~/tools/la32-nemu
+          cp build/la32r-nemu-interpreter-so ~/tools/la32-nemu/la32r-nemu-interpreter-so
       - name: Clone OpenXiRang cores and deps for Difftest
         run: |
           set -euo pipefail
@@ -91,14 +120,15 @@ jobs:
           for r in hwcore amba rvcore rvfi aacore lacore micore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
+          git clone --depth=1 --recursive https://github.com/OpenXiRang/la500.git "$HOME/xr/repos/la500"
       - name: Install BSC for rvcore RVFI trace generation
         run: |
           set -euo pipefail
           mkdir -p ~/tools/bsc
           curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2026.07.1/bsc-2026.07.1-ubuntu-26.04.tar.gz
           tar -xzf /tmp/bsc.tar.gz -C ~/tools/bsc --strip-components=1
-      - name: Run rvcore RVFI vs Spike vs QEMU Difftest and Multi-Arch Difftest
+      - name: Run rvcore RVFI, Multi-Arch, LightSSS, and LoongArch Difftest suites
         run: |
           set -euo pipefail
           export PATH="$HOME/tools/spike/bin:$HOME/tools/bsc/bin:$PATH"
-          python3 run_all.py --profiles difftest,multiarch
+          python3 run_all.py --profiles difftest,multiarch,lightsss,difftest_la
