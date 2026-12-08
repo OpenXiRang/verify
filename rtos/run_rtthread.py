@@ -191,8 +191,6 @@ static void t_cons(void *p) {
 
 void rt_hw_board_init(void) {
     rt_system_heap_init(_heap_start, _heap_end);
-    CLINT_MTIMECMP = CLINT_MTIME + 10000ULL;
-    __asm__ volatile("csrs mie, %0" :: "r"(1UL << 7));
 }
 
 int main(void) {
@@ -203,6 +201,8 @@ int main(void) {
     rt_thread_t t2 = rt_thread_create("c", t_cons, RT_NULL, 2048, 10, 5);
     rt_thread_startup(t1);
     rt_thread_startup(t2);
+    CLINT_MTIMECMP = CLINT_MTIME + 50000ULL;
+    __asm__ volatile("csrs mie, %0" :: "r"(1UL << 7));
     return 0;
 }
 """
