@@ -31,6 +31,11 @@ def compare_traces(name_a: str, ta: list[dict], name_b: str, tb: list[dict], mod
                     f"[{i}] pc=0x{a['pc']:08x} mismatch {name_a}=(x{a.get('rd',0)}, 0x{a.get('wdata',0):08x}) "
                     f"vs {name_b}=(x{b['rd']}, 0x{b['wdata']:08x})"
                 )
+        elif mode == "gem5":
+            if "wdata" in a and b.get("rd", 0) != 0:
+                assert a["wdata"] == b.get("wdata", 0), (
+                    f"[{i}] pc=0x{a['pc']:08x} wdata mismatch {name_a}=0x{a['wdata']:08x} vs {name_b}=0x{b.get('wdata',0):08x}"
+                )
     print(f"[Difftest] {name_a} == {name_b}: {len(ta)}/{len(ta)} instructions EXACT MATCH", flush=True)
 
 
@@ -60,7 +65,7 @@ def main() -> int:
     if "spike" in traces and "qemu" in traces:
         compare_traces("Spike", traces["spike"], "QEMU-10.2.1", traces["qemu"], mode="qemu")
     if "gem5" in traces and "spike" in traces:
-        compare_traces("gem5", traces["gem5"], "Spike", traces["spike"], mode="pc")
+        compare_traces("gem5", traces["gem5"], "Spike", traces["spike"], mode="gem5")
 
     print("ALL_DIFFTEST_PASS", flush=True)
     return 0

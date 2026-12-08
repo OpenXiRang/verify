@@ -15,7 +15,7 @@ system.clk_domain = SrcClockDomain(clock="1GHz", voltage_domain=VoltageDomain())
 system.mem_mode = "timing"
 system.mem_ranges = [AddrRange("512MB")]
 system.cpu = RiscvTimingSimpleCPU()
-system.cpu.isa = [RiscvISA(riscv_type="RV32")]
+system.cpu.isa = [RiscvISA(riscv_profile="RVI20U32", extra_extensions=[])]
 system.membus = SystemXBar()
 system.cpu.icache_port = system.membus.cpu_side_ports
 system.cpu.dcache_port = system.membus.cpu_side_ports
@@ -31,7 +31,7 @@ system.cpu.workload = process
 system.cpu.createThreads()
 root = Root(full_system=False, system=system)
 m5.instantiate()
-m5.simulate(2000000)
+m5.simulate(6000000)
 """
 
 
@@ -53,10 +53,17 @@ def run_gem5_trace(elf: pathlib.Path, halt_pc: int, work: pathlib.Path) -> list[
     assert res.returncode == 0, f"gem5 failed rc={res.returncode}:\n{res.stderr}"
     commits = []
     for line in res.stdout.splitlines():
-        m = re.search(r"0x([0-9a-f]+)\s+@.*\s+:\s+.*?:\s+(?:IntAlu|MemRead|MemWrite|IntMult|IntDiv).*?D=0x([0-9a-f]+)", line)
+        m = re.search(r"0x([0-9a-f]+)\s+@[^:]+:\s+.*?:\s+(?:IntAlu|MemRead|MemWrite|IntMult|IntDiv)\b(.*)", line)
         if m:
             pc = int(m.group(1), 16)
             if pc == halt_pc:
                 break
-            commits.append({"pc": pc, "wdata": int(m.group(2), 16) & 0xFFFFFFFF})
+            tail = m.group(2)
+            md = re.search(r"D=0x([0-9a-f]+)", tail)
+            entry = {"pc": pc}
+            if md and "MemWrite" not in line:
+                entry["wdata"] = int(md.group(1), 16) & 0xFFFFFFFF
+            commits.append(entry)
+    if not commits:
+        print("GEM5_RAW_SAMPLE:\n" + "\n".join(res.stdout.splitlines()[:15]), flush=True)
     return commits
