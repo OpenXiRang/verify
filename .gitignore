@@ -1,0 +1,6 @@
+.*
+!.git*
+_*
+build/
+__pycache__/
+*.pyc

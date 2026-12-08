@@ -1,0 +1,104 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  vhdl:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install GHDL and NVC 1.23.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ghdl curl
+          curl -fsSL -o /tmp/nvc.deb https://github.com/nickg/nvc/releases/download/r1.23.1/nvc_1.23.1-1_amd64_ubuntu-26.04.deb
+          sudo apt-get install -y --no-install-recommends /tmp/nvc.deb
+      - name: Run VHDL-2008 suite
+        run: python3 run_all.py --profiles vhdl
+
+  sbi-drivers:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU, U-Boot, and RISC-V cross toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-misc u-boot-qemu opensbi gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu unzip
+      - name: Run OpenSBI, U-Boot, RustSBI, and bare-metal driver suites
+        run: python3 run_all.py --profiles opensbi,rustsbi,drivers
+
+  rtos:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU, NuttX/Zephyr build tools, and bare-metal RISC-V toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-misc gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf cmake ninja-build device-tree-compiler gperf bison flex kconfig-frontends genromfs python3-pip
+      - name: Run FreeRTOS, ThreadX, RT-Thread, NuttX, and Zephyr suites
+        run: python3 run_all.py --profiles freertos,threadx,rtthread,nuttx,zephyr
+
+  linux-apps:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU, Linux cross GCC, and rootfs tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-misc gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu cpio
+      - name: Run Linux SMP + BusyBox + POSIX-RT + tgoskits + IObench + Modbus suites
+        run: python3 run_all.py --profiles linux
+
+  difftest:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU, Verilator, and RISC-V toolchains
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-misc qemu-system-arm qemu-system-mips qemu-system-x86 verilator gdb-multiarch gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-yaml
+      - name: Build and cache Spike RISC-V ISA Simulator
+        id: spike-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tools/spike
+          key: spike-v1-${{ runner.os }}
+      - name: Build Spike if not cached
+        if: steps.spike-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends device-tree-compiler libboost-regex-dev libboost-system-dev
+          git clone --depth=1 https://github.com/riscv-software-src/riscv-isa-sim.git /tmp/spike-src
+          mkdir -p /tmp/spike-src/build
+          cd /tmp/spike-src/build
+          ../configure --prefix="$HOME/tools/spike"
+          make -j"$(nproc)"
+          make install
+      - name: Clone OpenXiRang cores and deps for Difftest
+        run: |
+          set -euo pipefail
+          mkdir -p ~/xr/repos
+          git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
+          for r in hwcore amba rvcore rvfi aacore lacore micore xxcore; do
+            git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
+          done
+      - name: Install BSC for rvcore RVFI trace generation
+        run: |
+          set -euo pipefail
+          mkdir -p ~/tools/bsc
+          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2025.07/bsc-2025.07-ubuntu-24.04-x86_64.tar.gz
+          tar -xzf /tmp/bsc.tar.gz -C ~/tools/bsc --strip-components=1
+      - name: Run rvcore RVFI vs Spike vs QEMU Difftest and Multi-Arch Difftest
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tools/spike/bin:$HOME/tools/bsc/bin:$PATH"
+          python3 run_all.py --profiles difftest,multiarch

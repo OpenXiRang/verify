@@ -1,0 +1,56 @@
+name: os-matrix
+
+on:
+  schedule:
+    - cron: "23 4 1,16 * *"
+  workflow_dispatch:
+    inputs:
+      profiles:
+        description: "Comma-separated verification profiles"
+        required: false
+        default: "all"
+
+jobs:
+  matrix:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install OS/RTOS/VHDL verification dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-misc qemu-system-arm qemu-system-mips qemu-system-x86 u-boot-qemu opensbi gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf binutils-riscv64-linux-gnu binutils-riscv64-unknown-elf verilator gdb-multiarch ghdl cmake ninja-build device-tree-compiler gperf bison flex kconfig-frontends genromfs cpio python3-pip python3-yaml xz-utils unzip bc libssl-dev libelf-dev curl
+          curl -fsSL -o /tmp/nvc.deb https://github.com/nickg/nvc/releases/download/r1.23.1/nvc_1.23.1-1_amd64_ubuntu-26.04.deb
+          sudo apt-get install -y --no-install-recommends /tmp/nvc.deb
+      - name: Cache Spike simulator
+        id: spike-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tools/spike
+          key: spike-v1-${{ runner.os }}
+      - name: Build Spike if not cached
+        if: steps.spike-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends device-tree-compiler libboost-regex-dev libboost-system-dev
+          git clone --depth=1 https://github.com/riscv-software-src/riscv-isa-sim.git /tmp/spike-src
+          mkdir -p /tmp/spike-src/build
+          cd /tmp/spike-src/build
+          ../configure --prefix="$HOME/tools/spike"
+          make -j"$(nproc)"
+          make install
+      - name: Clone OpenXiRang cores and deps
+        run: |
+          set -euo pipefail
+          mkdir -p ~/xr/repos ~/tools/bsc
+          git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
+          for r in hwcore amba rvcore rvfi aacore lacore micore xxcore; do
+            git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
+          done
+          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2025.07/bsc-2025.07-ubuntu-24.04-x86_64.tar.gz
+          tar -xzf /tmp/bsc.tar.gz -C ~/tools/bsc --strip-components=1
+      - name: Run full verification matrix
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tools/spike/bin:$HOME/tools/bsc/bin:$PATH"
+          python3 run_all.py --profiles "${{ inputs.profiles || 'all' }}"
