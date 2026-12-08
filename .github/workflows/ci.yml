@@ -175,11 +175,11 @@ jobs:
           set -euo pipefail
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
-          for r in hwcore amba efuse gic ipmi nvme apic acpi; do
+          for r in hwcore amba efuse gic ipmi nvme apic acpi iopmp keymgr puf ela spacewire espi; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
       - name: Run SBY BMC formal verification suite
         run: |
           set -euo pipefail
           export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"
-          python3 run_all.py --profiles formal_sim_ip
+          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip
