@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-riscv u-boot-qemu opensbi gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu unzip
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv u-boot-qemu opensbi gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf unzip
       - name: Run OpenSBI, U-Boot, RustSBI, and bare-metal driver suites
         run: python3 run_all.py --profiles opensbi,rustsbi,drivers
 
