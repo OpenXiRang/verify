@@ -182,4 +182,4 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"
-          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc
+          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc,formal_v3_prove

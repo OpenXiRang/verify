@@ -32,19 +32,20 @@ SUITES: dict[str, list[str]] = {
     "formal_oss_ip": [sys.executable, str(ROOT / "formal/run_oss_ip_formal.py")],
     "formal_soc_ip": [sys.executable, str(ROOT / "formal/run_soc_ip_formal.py")],
     "formal_noc": [sys.executable, str(ROOT / "formal/run_noc_formal.py")],
+    "formal_v3_prove": [sys.executable, str(ROOT / "formal/run_v3_prove_formal.py")],
 }
 
 PRESETS: dict[str, list[str]] = {
     "fast": [
         "vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx",
         "rtthread", "difftest", "multiarch", "lightsss", "difftest_la",
-        "formal_sim_ip", "formal_oss_ip", "formal_soc_ip", "formal_noc",
+        "formal_sim_ip", "formal_oss_ip", "formal_soc_ip", "formal_noc", "formal_v3_prove",
     ],
     "all": [
         "vhdl", "opensbi", "rustsbi", "drivers", "linux", "linux_nommu", "freebsd",
         "freertos", "threadx", "rtthread", "nuttx", "zephyr",
         "difftest", "multiarch", "bench", "lightsss", "difftest_la",
-        "formal_sim_ip", "formal_oss_ip", "formal_soc_ip", "formal_noc",
+        "formal_sim_ip", "formal_oss_ip", "formal_soc_ip", "formal_noc", "formal_v3_prove",
     ],
 }
 
