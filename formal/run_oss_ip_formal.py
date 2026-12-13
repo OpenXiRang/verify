@@ -9,6 +9,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from v3_paths import link_v3_base, resolve_pkg_dir
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from run_sim_ip_formal import resolve_tool_env
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -232,8 +235,9 @@ def run_one(spec: OssFormalSpec, env: dict[str, str], xr_repos: pathlib.Path, so
 
     with tempfile.TemporaryDirectory(prefix=f"ws-formal-oss-{spec.name}-") as td:
         ws = pathlib.Path(td)
-        for dep in ("hwcore", "amba", spec.name):
-            (ws / dep).symlink_to(xr_repos / dep)
+        base_hwsrcs = link_v3_base(ws, xr_repos)
+        pkg_dir = resolve_pkg_dir(xr_repos, spec.name)
+        (ws / spec.name).symlink_to(pkg_dir)
         subprocess.run(
             [sys.executable, "-m", "xirang.cli", "-p", str(ws), "build", spec.name, "--no-synth", "-o", str(ip_dir)],
             env=env, check=True, stdout=subprocess.DEVNULL,
@@ -249,11 +253,11 @@ def run_one(spec: OssFormalSpec, env: dict[str, str], xr_repos: pathlib.Path, so
     b_dir = ip_dir / ".bsc"
     rtl_dir.mkdir(parents=True, exist_ok=True)
     b_dir.mkdir(parents=True, exist_ok=True)
+    pkg_dir = resolve_pkg_dir(xr_repos, spec.name)
     bsc_path = ":".join([
         str(ip_dir / "hwsrc"),
-        str(xr_repos / spec.name / "hwsrc"),
-        str(xr_repos / "hwcore" / "hwsrc"),
-        str(xr_repos / "amba" / "hwsrc"),
+        str(pkg_dir / "hwsrc"),
+        *base_hwsrcs,
         "+",
     ])
     subprocess.run(

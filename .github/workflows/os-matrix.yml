@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           mkdir -p ~/xr/repos ~/tools/bsc
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
-          for r in hwcore amba rvcore rvfi aacore lacore micore xxcore; do
+          for r in xrabi xrmath xrchan xrtrust xrphy amba rvcore aacore lacore mpcore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
           curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2026.07.1/bsc-2026.07.1-ubuntu-26.04.tar.gz

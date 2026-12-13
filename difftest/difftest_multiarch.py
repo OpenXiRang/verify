@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Multi-architecture Difftest: aacore(AArch64), lacore(LoongArch32/64), micore(MIPS32), xxcore(x86-32) vs QEMU 10.2.1."""
+"""Multi-architecture Difftest: aacore(AArch64), lacore(LoongArch32/64), mpcore(MIPS32), xxcore(x86-32) vs QEMU 10.2.1."""
 import os
 import pathlib
 import re
@@ -11,7 +11,7 @@ REPOS = pathlib.Path.home() / "xr/repos"
 CORES = [
     ("aacore", "aarch64"),
     ("lacore", "loongarch"),
-    ("micore", "mips"),
+    ("mpcore", "mips"),
     ("xxcore", "x86"),
 ]
 

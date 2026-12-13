@@ -698,7 +698,9 @@ def run_target(
     bsc_path = ":".join([
         str(ip_dir),
         str(xr_repos / "noc" / "hwsrc"),
-        str(xr_repos / "hwcore" / "hwsrc"),
+        str(xr_repos / "xrabi" / "hwsrc"),
+        str(xr_repos / "xrmath" / "hwsrc"),
+        str(xr_repos / "xrchan" / "hwsrc"),
         "+",
     ])
     subprocess.run(

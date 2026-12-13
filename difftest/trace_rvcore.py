@@ -13,7 +13,7 @@ def run_rvcore_trace(hexf: pathlib.Path, tohost: int, halt_pc: int, work: pathli
     if ws.exists():
         shutil.rmtree(ws)
     ws.mkdir(parents=True)
-    for dep in ("hwcore", "rvfi", "rvcore"):
+    for dep in ("xrabi", "xrmath", "rvcore"):
         (ws / dep).symlink_to(repos / dep)
 
     env = os.environ.copy()
@@ -41,7 +41,7 @@ import RvfiPins::*;
 (* synthesize *)
 module mkDiffTb(Empty);
   HartIfc#(12, 32) cpu <- mkHart(HartCfg {{ mul: True, amo: False, smode: False, mmu: False,
-                                            rvfi: True, imsic: False }});
+                                            rvfi: True, imsic: False, zicbom: False, sdtrig: False, pma: False }});
   RegFile#(Bit#(12), Bit#(32)) mem <- mkRegFileLoad("{hexf}", 0, 4095);
   Reg#(Bit#(32)) cyc <- mkReg(0);
 
@@ -99,7 +99,7 @@ endpackage
 
     bdir = tb_dir / "b"
     bdir.mkdir(exist_ok=True)
-    p_flag = f"+:{gen_dir}/hwsrc:{ws}/hwcore/hwsrc:{ws}/rvfi/hwsrc:{ws}/rvcore/hwsrc:{tb_dir}"
+    p_flag = f"+:{gen_dir}/hwsrc:{ws}/xrabi/hwsrc:{ws}/xrmath/hwsrc:{ws}/rvcore/hwsrc:{tb_dir}"
     subprocess.run(["bsc", "-sim", "-u", "-g", "mkDiffTb", "-p", p_flag, "-bdir", str(bdir), "-simdir", str(bdir), str(tb_dir / "DiffTb.bsv")], env=env, check=True)
     sim_bin = bdir / "sim_diff"
     subprocess.run(["bsc", "-sim", "-e", "mkDiffTb", "-o", str(sim_bin), "-bdir", str(bdir), "-simdir", str(bdir)], env=env, check=True)
