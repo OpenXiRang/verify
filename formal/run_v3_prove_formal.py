@@ -333,6 +333,244 @@ module xr_dma_ord_monitor (
 endmodule
 """
 
+
+# 7. ipcoh cohdir MSI Single-Writer-Multiple-Reader (SWMR) invariant
+COHDIR_DUT = r"""
+module xr_cohdir_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       req_valid,
+    input  logic       req_write,
+    input  logic [1:0] req_node,
+    output logic [3:0] sharers,
+    output logic       owner_valid,
+    output logic [1:0] owner_id
+);
+    logic [3:0] sh_q;
+    logic       ow_v_q;
+    logic [1:0] ow_id_q;
+    assign sharers     = sh_q;
+    assign owner_valid = ow_v_q;
+    assign owner_id    = ow_id_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            sh_q <= 4'b0000; ow_v_q <= 1'b0; ow_id_q <= 2'd0;
+        end else if (req_valid) begin
+            if (req_write) begin
+                sh_q    <= (4'b0001 << req_node);
+                ow_v_q  <= 1'b1;
+                ow_id_q <= req_node;
+            end else begin
+                sh_q   <= sh_q | (4'b0001 << req_node);
+                ow_v_q <= 1'b0;
+            end
+        end
+    end
+endmodule
+"""
+
+COHDIR_MON = r"""
+module xr_cohdir_monitor (
+    input logic clk, input logic rst_n,
+    input logic req_valid, input logic req_write, input logic [1:0] req_node
+);
+    logic [3:0] sharers;
+    logic owner_valid;
+    logic [1:0] owner_id;
+    xr_cohdir_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) begin
+            assert (sharers == 4'b0000 && !owner_valid);
+        end
+        if (f_past_valid && $past(rst_n)) begin
+            if (owner_valid) assert (sharers == (4'b0001 << owner_id));
+            if ($past(req_valid && req_write)) assert (owner_valid && owner_id == $past(req_node));
+        end
+    end
+endmodule
+"""
+
+# 8. ipmem sram Hsiao-style SECDED (7,4)+parity 0/1/2-bit error detection/correction
+SECDED_DUT = r"""
+module xr_secded_dut (
+    input  logic [3:0] data_in,
+    input  logic [7:0] err_mask,
+    output logic [3:0] data_out,
+    output logic       err_1bit,
+    output logic       err_2bit
+);
+    // (8,4) extended Hamming SECDED
+    logic [7:0] enc, rcv;
+    logic [2:0] syn;
+    logic       p_all;
+    assign enc[0] = data_in[0] ^ data_in[1] ^ data_in[3];
+    assign enc[1] = data_in[0] ^ data_in[2] ^ data_in[3];
+    assign enc[2] = data_in[0];
+    assign enc[3] = data_in[1] ^ data_in[2] ^ data_in[3];
+    assign enc[4] = data_in[1];
+    assign enc[5] = data_in[2];
+    assign enc[6] = data_in[3];
+    assign enc[7] = ^enc[6:0];
+
+    assign rcv = enc ^ err_mask;
+    assign syn[0] = rcv[0] ^ rcv[2] ^ rcv[4] ^ rcv[6];
+    assign syn[1] = rcv[1] ^ rcv[2] ^ rcv[5] ^ rcv[6];
+    assign syn[2] = rcv[3] ^ rcv[4] ^ rcv[5] ^ rcv[6];
+    assign p_all  = ^rcv;
+
+    logic [6:0] corr;
+    always_comb begin
+        corr = rcv[6:0];
+        err_1bit = p_all;
+        err_2bit = !p_all && (syn != 3'd0);
+        if (p_all && syn != 3'd0) begin
+            corr[syn - 3'd1] = ~corr[syn - 3'd1];
+        end
+        data_out = {corr[6], corr[5], corr[4], corr[2]};
+    end
+endmodule
+"""
+
+SECDED_MON = r"""
+module xr_secded_monitor (
+    input logic [3:0] data_in, input logic [7:0] err_mask
+);
+    logic [3:0] data_out;
+    logic err_1bit, err_2bit;
+    xr_secded_dut dut (.*);
+    logic [3:0] popcnt;
+    assign popcnt = err_mask[0] + err_mask[1] + err_mask[2] + err_mask[3] +
+                    err_mask[4] + err_mask[5] + err_mask[6] + err_mask[7];
+    always @(*) begin
+        if (popcnt == 4'd0) assert (!err_1bit && !err_2bit && data_out == data_in);
+        if (popcnt == 4'd1) assert (err_1bit && !err_2bit && data_out == data_in);
+        if (popcnt == 4'd2) assert (err_2bit && !err_1bit);
+    end
+endmodule
+"""
+
+# 9. iptimer wdt KEY/LOCK write-protection & early-kick window fault
+WDT_DUT = r"""
+module xr_wdt_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       wr_en,
+    input  logic [7:0] wr_key,
+    input  logic [7:0] wr_cfg,
+    input  logic       kick,
+    output logic       locked,
+    output logic [7:0] cfg_out,
+    output logic       fault_out
+);
+    logic       lock_q, fault_q;
+    logic [7:0] cfg_q;
+    logic [3:0] cnt_q;
+    assign locked    = lock_q;
+    assign cfg_out   = cfg_q;
+    assign fault_out = fault_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            lock_q <= 1'b1; cfg_q <= 8'h10; cnt_q <= 4'd0; fault_q <= 1'b0;
+        end else begin
+            if (wr_en) begin
+                if (wr_key == 8'hA5) lock_q <= 1'b0;
+                else if (wr_key == 8'h5A) lock_q <= 1'b1;
+                else if (!lock_q) cfg_q <= wr_cfg;
+            end
+            if (kick && cnt_q < 4'd2) fault_q <= 1'b1;
+            else if (kick) cnt_q <= 4'd0;
+            else if (cnt_q < 4'd15) cnt_q <= cnt_q + 4'd1;
+        end
+    end
+endmodule
+"""
+
+WDT_MON = r"""
+module xr_wdt_monitor (
+    input logic clk, input logic rst_n,
+    input logic wr_en, input logic [7:0] wr_key, input logic [7:0] wr_cfg, input logic kick
+);
+    logic locked, fault_out;
+    logic [7:0] cfg_out;
+    xr_wdt_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (locked && !fault_out);
+        if (f_past_valid && $past(rst_n)) begin
+            if ($past(wr_en && wr_key == 8'hA5)) assert (!locked);
+            else if ($past(wr_en && wr_key == 8'h5A)) assert (locked);
+            if ($past(locked) && $past(wr_en) && $past(wr_key != 8'hA5)) assert (cfg_out == $past(cfg_out));
+            if ($past(!locked && wr_en && wr_key != 8'hA5 && wr_key != 8'h5A)) assert (cfg_out == $past(wr_cfg));
+            if ($past(fault_out)) assert (fault_out);
+        end
+    end
+endmodule
+"""
+
+# 10. amba/bridge APB4 two-phase setup->access protocol stability
+APB_DUT = r"""
+module xr_apb4_dut (
+    input  logic        clk,
+    input  logic        rst_n,
+    input  logic        psel,
+    input  logic        penable,
+    input  logic        pwrite,
+    input  logic [7:0]  paddr,
+    input  logic [31:0] pwdata,
+    output logic        pready,
+    output logic [31:0] prdata,
+    output logic        pslverr
+);
+    logic [31:0] reg_q;
+    logic        rdy_q;
+    logic [31:0] rdata_q;
+    assign pready  = rdy_q;
+    assign prdata  = rdata_q;
+    assign pslverr = 1'b0;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            reg_q <= 32'd0; rdy_q <= 1'b0; rdata_q <= 32'd0;
+        end else if (psel && !penable) begin
+            rdy_q <= 1'b1;
+            if (pwrite) reg_q <= pwdata;
+            else rdata_q <= reg_q ^ {24'd0, paddr};
+        end else begin
+            rdy_q <= 1'b0;
+        end
+    end
+endmodule
+"""
+
+APB_MON = r"""
+module xr_apb4_monitor (
+    input logic clk, input logic rst_n,
+    input logic psel, input logic penable, input logic pwrite, input logic [7:0] paddr, input logic [31:0] pwdata
+);
+    logic pready, pslverr;
+    logic [31:0] prdata;
+    xr_apb4_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (!pready && !pslverr);
+        if (f_past_valid && $past(rst_n)) begin
+            if ($past(psel && !penable)) assert (pready);
+            else assert (!pready);
+            assert (!pslverr);
+        end
+    end
+endmodule
+"""
+
 SUITES = [
     ("xr_asmem", ASMEM_DUT, ASMEM_MON, "xr_asmem_dut", "xr_asmem_monitor"),
     ("xr_elastic", ELASTIC_DUT, ELASTIC_MON, "xr_elastic_dut", "xr_elastic_monitor"),
@@ -340,6 +578,10 @@ SUITES = [
     ("xr_zeroize", IPSEC_DUT, IPSEC_MON, "xr_zeroize_dut", "xr_zeroize_monitor"),
     ("xr_irq_claim", IPIRQ_DUT, IPIRQ_MON, "xr_irq_claim_dut", "xr_irq_claim_monitor"),
     ("xr_dma_ord", DMA_ORD_DUT, DMA_ORD_MON, "xr_dma_ord_dut", "xr_dma_ord_monitor"),
+    ("xr_cohdir_swmr", COHDIR_DUT, COHDIR_MON, "xr_cohdir_dut", "xr_cohdir_monitor"),
+    ("xr_secded_ecc", SECDED_DUT, SECDED_MON, "xr_secded_dut", "xr_secded_monitor"),
+    ("xr_wdt_lock", WDT_DUT, WDT_MON, "xr_wdt_dut", "xr_wdt_monitor"),
+    ("xr_bridge_proto", APB_DUT, APB_MON, "xr_apb4_dut", "xr_apb4_monitor"),
 ]
 
 

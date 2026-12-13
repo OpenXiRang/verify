@@ -1,22 +1,43 @@
-# OpenXiRang Verification Suite
+<div align="center">
 
-统一承载 OpenXiRang 的 OS、SBI、RTOS、外设驱动、应用协议、VHDL-2008 与多引擎差分测试。
+<h1>verify</h1>
 
-## 套件清单
+<a href="https://github.com/OpenXiRang/xrspec"><img alt="spec" src="https://img.shields.io/badge/spec-v2.0.0-4C6A92?style=flat-square"></a>
+<img alt="layer" src="https://img.shields.io/badge/layer-X--Verify-2E3440?style=flat-square">
+<a href="LICENSE-MIT"><img alt="MIT" src="https://img.shields.io/badge/MIT-5E81AC?style=flat-square"></a>
+<a href="LICENSE-APACHE"><img alt="Apache-2.0" src="https://img.shields.io/badge/Apache--2.0-6D8CB5?style=flat-square"></a>
+<a href="LICENSE-MULAN"><img alt="MulanPSL-2.0" src="https://img.shields.io/badge/MulanPSL--2.0-8FC6D6?style=flat-square"></a>
 
-| 类别 | Profile | 说明 |
-| :---: | :---: | :---: |
-| VHDL-2008 | `vhdl` | GHDL 与 NVC 双仿真 AXI4-Lite CRC32 |
-| SBI / Boot | `opensbi`, `rustsbi`, `kusbi` | OpenSBI + U-Boot、RustSBI、KuSBI 实机探测 |
-| 裸机驱动 | `drivers` | CLINT、PLIC、GRTC、fw_cfg、virtio-mmio |
-| OS 与应用 | `linux`, `linux_nommu`, `freebsd` | Linux SMP + BusyBox/POSIX-RT/tgoskits/IObench/Modbus、Linux-noMMU、FreeBSD |
-| RTOS | `freertos`, `threadx`, `rtthread`, `nuttx`, `zephyr` | 五大实时系统核上线程与同步测试 |
-| 差分测试 | `difftest`, `difftest_gem5`, `multiarch` | `rvcore` RVFI 与 Spike、QEMU 10.2.1、gem5 指令级比对及四架构核验证 |
-| 形式验证 | `formal_sim_ip`, `formal_oss_ip` | `sby` + `bitwuzla`/`z3` 对 `efuse`/`gic`/`ipmi`/`nvme`/`apic`/`acpi` 与 `iopmp`/`keymgr`/`puf`/`ela`/`spacewire`/`espi` 进行深度 14 BMC 不变量证明 |
+<sub>Boot · Diff · Prove — OS, RTOS, 5-arch ISA, difftest, and unbounded formal verification.</sub>
 
-## 用法
+</div>
 
-```bash
-python3 run_all.py --profiles fast
-python3 run_all.py --profiles vhdl,opensbi,freertos,difftest
+<hr>
+
+<h3>Suites</h3>
+
+<div align="center">
+<table>
+<tr><th align="center" valign="middle"><small><small>Domain</small></small></th><th align="center" valign="middle"><small><small>Profiles</small></small></th><th align="center" valign="middle"><small><small>Scope</small></small></th></tr>
+<tr><td align="center" valign="middle"><small><small>VHDL-2008</small></small></td><td align="center" valign="middle"><small><small><code>vhdl</code></small></small></td><td align="center" valign="middle"><small><small>GHDL + NVC dual simulation</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>SBI &amp; Drivers</small></small></td><td align="center" valign="middle"><small><small><code>opensbi</code> · <code>rustsbi</code> · <code>drivers</code></small></small></td><td align="center" valign="middle"><small><small>OpenSBI + U-Boot, RustSBI, CLINT/PLIC/GRTC/VirtIO</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>OS &amp; Bench</small></small></td><td align="center" valign="middle"><small><small><code>linux</code> · <code>freebsd</code> · <code>bench</code></small></small></td><td align="center" valign="middle"><small><small>Linux SMP, FreeBSD, 20 NSCSCC benchmarks</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>RTOS</small></small></td><td align="center" valign="middle"><small><small><code>freertos</code> · <code>threadx</code> · <code>rtthread</code> · <code>nuttx</code> · <code>zephyr</code></small></small></td><td align="center" valign="middle"><small><small>Five real-time kernels</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>Difftest</small></small></td><td align="center" valign="middle"><small><small><code>difftest</code> · <code>difftest_gem5</code> · <code>multiarch</code></small></small></td><td align="center" valign="middle"><small><small>RVFI vs Spike, QEMU 10, gem5</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>5-Arch ISA</small></small></td><td align="center" valign="middle"><small><small><code>arch_all</code></small></small></td><td align="center" valign="middle"><small><small>RV, LA, MP, AA, XX compliance &amp; extensions</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>Formal Prove</small></small></td><td align="center" valign="middle"><small><small><code>formal_sim_ip</code> · <code>formal_oss_ip</code> · <code>formal_v3_prove</code></small></small></td><td align="center" valign="middle"><small><small>10 unbounded <code>sby mode prove</code> suites + <code>yosys mutate</code></small></small></td></tr>
+</table>
+</div>
+
+<h3>Run</h3>
+
+```console
+$ python3 run_all.py --profiles formal_v3_prove
+$ python3 run_all.py --profiles arch_all
 ```
+
+<hr>
+
+<h3>License</h3>
+
+Licensed under [MIT](LICENSE-MIT), [Apache-2.0](LICENSE-APACHE), or [MulanPSL-2.0](LICENSE-MULAN).
