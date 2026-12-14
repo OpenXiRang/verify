@@ -99,6 +99,22 @@ def main() -> int:
         for rel in required:
             assert (bsp / rel).is_file(), f"Missing ShouMu artifact: {rel}"
 
+        # 1b. Verify 16-backend smu CLI (backends, --all export, SVD->tock-registers convert, Zig/DTC)
+        bk_out = _run([sys.executable, "-m", "xirang.smu", "backends"], env=env).stdout
+        for req_b in ("tock-registers", "svd2rust", "register", "bounded_registers", "bitflags", "bytemuck",
+                      "c-macros", "c-struct", "cpp-constexpr", "zig-mmio", "microzig-regz",
+                      "svd", "dts", "zephyr-dts", "u-boot", "json-ir"):
+            assert req_b in bk_out, f"Missing ShouMu backend in smu backends: {req_b}"
+        all_dir = tmp / "all_backends"
+        _run([sys.executable, "-m", "xirang.smu", "-p", str(ws), "export", "soc-mcu", "--all", "-o", str(all_dir)], env=env)
+        assert len(list(all_dir.iterdir())) >= 16, "Expected >=16 backend files from --all"
+        _run(["zig", "ast-check", str(all_dir / "soc_mcu_zig_mmio.zig")], env=env)
+        _run(["zig", "ast-check", str(all_dir / "soc_mcu_microzig_regz.zig")], env=env)
+        _run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(tmp / "soc_all.dtb"), str(all_dir / "soc_mcu_dts.dts")], env=env)
+        conv_rs = tmp / "roundtrip_tock.rs"
+        _run([sys.executable, "-m", "xirang.smu", "convert", str(all_dir / "soc_mcu_svd.svd"), "--from", "svd", "-b", "tock-registers", "-o", str(conv_rs)], env=env)
+        assert "register_bitfields!" in conv_rs.read_text(encoding="utf-8")
+
         # 2. DTS -> DTB compilation
         dtb = tmp / "soc.dtb"
         _run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(dtb), str(bsp / "dts/soc.dts")], env=env)
