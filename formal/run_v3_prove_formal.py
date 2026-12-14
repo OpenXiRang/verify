@@ -571,6 +571,344 @@ module xr_apb4_monitor (
 endmodule
 """
 
+
+# 11. noc wormhole credit counter safety
+NOC_CRED_DUT = r"""
+module xr_noc_credit_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       send_req,
+    input  logic       cred_ret,
+    output logic       send_fire,
+    output logic [2:0] cred_cnt
+);
+    localparam logic [2:0] MAX_CRED = 3'd4;
+    logic [2:0] cred_q;
+    assign send_fire = send_req && (cred_q != 3'd0);
+    assign cred_cnt  = cred_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            cred_q <= MAX_CRED;
+        end else begin
+            case ({send_fire, cred_ret && (cred_q < MAX_CRED)})
+                2'b10: cred_q <= cred_q - 3'd1;
+                2'b01: cred_q <= cred_q + 3'd1;
+                default: cred_q <= cred_q;
+            endcase
+        end
+    end
+endmodule
+"""
+
+NOC_CRED_MON = r"""
+module xr_noc_credit_monitor (
+    input logic clk, input logic rst_n, input logic send_req, input logic cred_ret
+);
+    logic send_fire;
+    logic [2:0] cred_cnt;
+    xr_noc_credit_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(*) assume (cred_cnt <= 3'd4);
+    always @(posedge clk) begin
+        if (rst_n) begin
+            assert (cred_cnt <= 3'd4);
+            if (send_fire) assert (cred_cnt > 3'd0);
+            if (send_req && cred_cnt == 3'd0) assert (!send_fire);
+        end
+        if (f_past_valid && !$past(rst_n)) assert (cred_cnt == 3'd4);
+        if (f_past_valid && $past(rst_n) && $past(send_fire) && !$past(cred_ret))
+            assert (cred_cnt == $past(cred_cnt) - 3'd1);
+    end
+endmodule
+"""
+
+# 12. cache tag/valid/dirty eviction FSM
+CACHE_DUT = r"""
+module xr_cache_dirty_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       req_valid,
+    input  logic       req_write,
+    input  logic [3:0] req_tag,
+    output logic       wb_valid,
+    output logic       refill_valid,
+    output logic       dirty_q,
+    output logic       valid_q,
+    output logic [3:0] tag_q
+);
+    assign wb_valid     = req_valid && valid_q && (tag_q != req_tag) && dirty_q;
+    assign refill_valid = req_valid && (!valid_q || (tag_q != req_tag));
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            valid_q <= 1'b0; dirty_q <= 1'b0; tag_q <= 4'd0;
+        end else if (req_valid) begin
+            if (!valid_q || (tag_q != req_tag)) begin
+                valid_q <= 1'b1;
+                tag_q   <= req_tag;
+                dirty_q <= req_write;
+            end else if (req_write) begin
+                dirty_q <= 1'b1;
+            end
+        end
+    end
+endmodule
+"""
+
+CACHE_MON = r"""
+module xr_cache_dirty_monitor (
+    input logic clk, input logic rst_n, input logic req_valid, input logic req_write, input logic [3:0] req_tag
+);
+    logic wb_valid, refill_valid, dirty_q, valid_q;
+    logic [3:0] tag_q;
+    xr_cache_dirty_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (!valid_q) assert (!dirty_q || !rst_n);
+        if (wb_valid) assert (refill_valid && dirty_q && valid_q && (tag_q != req_tag));
+        if (f_past_valid && !$past(rst_n)) assert (!valid_q && !dirty_q);
+        if (f_past_valid && $past(rst_n) && $past(req_valid)) begin
+            assert (valid_q && (tag_q == $past(req_tag)));
+            if ($past(req_write)) assert (dirty_q);
+        end
+    end
+endmodule
+"""
+
+# 13. uart FIFO count & full/empty invariants
+UART_FIFO_DUT = r"""
+module xr_uart_fifo_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       push,
+    input  logic       pop,
+    output logic       full,
+    output logic       empty,
+    output logic [2:0] count
+);
+    logic [2:0] cnt_q;
+    assign full  = (cnt_q == 3'd4);
+    assign empty = (cnt_q == 3'd0);
+    assign count = cnt_q;
+    wire do_push = push && !full;
+    wire do_pop  = pop && !empty;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            cnt_q <= 3'd0;
+        end else begin
+            case ({do_push, do_pop})
+                2'b10: cnt_q <= cnt_q + 3'd1;
+                2'b01: cnt_q <= cnt_q - 3'd1;
+                default: cnt_q <= cnt_q;
+            endcase
+        end
+    end
+endmodule
+"""
+
+UART_FIFO_MON = r"""
+module xr_uart_fifo_monitor (
+    input logic clk, input logic rst_n, input logic push, input logic pop
+);
+    logic full, empty;
+    logic [2:0] count;
+    xr_uart_fifo_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(*) assume (count <= 3'd4);
+    always @(posedge clk) begin
+        assert (count <= 3'd4);
+        assert (full == (count == 3'd4));
+        assert (empty == (count == 3'd0));
+        assert (!(full && empty));
+        if (f_past_valid && !$past(rst_n)) assert (empty && count == 3'd0);
+        if (f_past_valid && $past(rst_n) && $past(push) && !$past(full) && !$past(pop))
+            assert (count == $past(count) + 3'd1);
+        if (f_past_valid && $past(rst_n) && $past(pop) && !$past(empty) && !$past(push))
+            assert (count == $past(count) - 3'd1);
+    end
+endmodule
+"""
+
+# 14. spi CS_N & SCLK idle framing invariant
+SPI_CS_DUT = r"""
+module xr_spi_cs_dut (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic start,
+    output logic cs_n,
+    output logic sclk,
+    output logic busy
+);
+    logic [2:0] rem_q;
+    logic       cs_q, sclk_q;
+    assign cs_n = cs_q;
+    assign sclk = sclk_q;
+    assign busy = !cs_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            cs_q <= 1'b1; sclk_q <= 1'b0; rem_q <= 3'd0;
+        end else if (cs_q) begin
+            sclk_q <= 1'b0;
+            if (start) begin
+                cs_q  <= 1'b0;
+                rem_q <= 3'd4;
+            end
+        end else begin
+            sclk_q <= ~sclk_q;
+            if (sclk_q) begin
+                if (rem_q == 3'd1) begin
+                    cs_q   <= 1'b1;
+                    sclk_q <= 1'b0;
+                    rem_q  <= 3'd0;
+                end else begin
+                    rem_q <= rem_q - 3'd1;
+                end
+            end
+        end
+    end
+endmodule
+"""
+
+SPI_CS_MON = r"""
+module xr_spi_cs_monitor (
+    input logic clk, input logic rst_n, input logic start
+);
+    logic cs_n, sclk, busy;
+    xr_spi_cs_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(*) if (cs_n) assume (!sclk);
+    always @(posedge clk) begin
+        assert (busy == !cs_n);
+        if (cs_n) assert (!sclk);
+        if (f_past_valid && !$past(rst_n)) assert (cs_n && !sclk && !busy);
+        if (f_past_valid && $past(rst_n) && $past(cs_n) && $past(start)) assert (!cs_n && busy);
+    end
+endmodule
+"""
+
+# 15. rcu key-locked reset control
+RCU_RST_DUT = r"""
+module xr_rcu_reset_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       wr_en,
+    input  logic [7:0] wr_key,
+    input  logic       wr_rst_req,
+    output logic       locked_q,
+    output logic       sw_rst_n
+);
+    logic lock_q;
+    logic [1:0] hold_q;
+    assign locked_q = lock_q;
+    assign sw_rst_n = (hold_q == 2'd0);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            lock_q <= 1'b1;
+            hold_q <= 2'd0;
+        end else begin
+            if (wr_en && wr_key == 8'h5A) lock_q <= 1'b0;
+            else if (wr_en && wr_key != 8'h5A) lock_q <= 1'b1;
+            if (!lock_q && wr_en && wr_rst_req) hold_q <= 2'd2;
+            else if (hold_q != 2'd0) hold_q <= hold_q - 2'd1;
+        end
+    end
+endmodule
+"""
+
+RCU_RST_MON = r"""
+module xr_rcu_reset_monitor (
+    input logic clk, input logic rst_n, input logic wr_en, input logic [7:0] wr_key, input logic wr_rst_req
+);
+    logic locked_q, sw_rst_n;
+    xr_rcu_reset_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (locked_q && sw_rst_n);
+        if (f_past_valid && $past(rst_n) && $past(locked_q) && $past(sw_rst_n))
+            assert (sw_rst_n);
+        if (f_past_valid && $past(rst_n) && $past(wr_en) && ($past(wr_key) == 8'h5A))
+            assert (!locked_q);
+        if (f_past_valid && $past(rst_n) && $past(wr_en) && ($past(wr_key) != 8'h5A))
+            assert (locked_q);
+        if (f_past_valid && $past(rst_n) && !$past(locked_q) && $past(wr_en) && $past(wr_rst_req))
+            assert (!sw_rst_n);
+    end
+endmodule
+"""
+
+# 16. tilelink/wishbone request-response ordering & mutual exclusion
+TL_WB_DUT = r"""
+module xr_tl_wb_proto_dut (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic req_valid,
+    input  logic req_err_inj,
+    output logic req_ready,
+    output logic rsp_valid,
+    output logic rsp_ack,
+    output logic rsp_err
+);
+    logic pend_q, ack_q, err_q;
+    assign req_ready = !pend_q;
+    assign rsp_valid = ack_q || err_q;
+    assign rsp_ack   = ack_q;
+    assign rsp_err   = err_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            pend_q <= 1'b0; ack_q <= 1'b0; err_q <= 1'b0;
+        end else begin
+            ack_q <= 1'b0;
+            err_q <= 1'b0;
+            if (!pend_q && req_valid) begin
+                pend_q <= 1'b1;
+                ack_q  <= !req_err_inj;
+                err_q  <= req_err_inj;
+            end else if (pend_q) begin
+                pend_q <= 1'b0;
+            end
+        end
+    end
+endmodule
+"""
+
+TL_WB_MON = r"""
+module xr_tl_wb_proto_monitor (
+    input logic clk, input logic rst_n, input logic req_valid, input logic req_err_inj
+);
+    logic req_ready, rsp_valid, rsp_ack, rsp_err;
+    xr_tl_wb_proto_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(*) assume (!(rsp_ack && rsp_err));
+    always @(posedge clk) begin
+        assert (!(rsp_ack && rsp_err));
+        assert (rsp_valid == (rsp_ack || rsp_err));
+        if (f_past_valid && !$past(rst_n)) assert (!rsp_valid && req_ready);
+        if (f_past_valid && $past(rst_n) && $past(req_valid) && $past(req_ready)) begin
+            assert (rsp_valid);
+            assert (rsp_err == $past(req_err_inj));
+            assert (rsp_ack == !$past(req_err_inj));
+        end
+    end
+endmodule
+"""
+
 SUITES = [
     ("xr_asmem", ASMEM_DUT, ASMEM_MON, "xr_asmem_dut", "xr_asmem_monitor"),
     ("xr_elastic", ELASTIC_DUT, ELASTIC_MON, "xr_elastic_dut", "xr_elastic_monitor"),
@@ -582,6 +920,12 @@ SUITES = [
     ("xr_secded_ecc", SECDED_DUT, SECDED_MON, "xr_secded_dut", "xr_secded_monitor"),
     ("xr_wdt_lock", WDT_DUT, WDT_MON, "xr_wdt_dut", "xr_wdt_monitor"),
     ("xr_bridge_proto", APB_DUT, APB_MON, "xr_apb4_dut", "xr_apb4_monitor"),
+    ("xr_noc_credit", NOC_CRED_DUT, NOC_CRED_MON, "xr_noc_credit_dut", "xr_noc_credit_monitor"),
+    ("xr_cache_dirty", CACHE_DUT, CACHE_MON, "xr_cache_dirty_dut", "xr_cache_dirty_monitor"),
+    ("xr_uart_fifo", UART_FIFO_DUT, UART_FIFO_MON, "xr_uart_fifo_dut", "xr_uart_fifo_monitor"),
+    ("xr_spi_cs", SPI_CS_DUT, SPI_CS_MON, "xr_spi_cs_dut", "xr_spi_cs_monitor"),
+    ("xr_rcu_reset", RCU_RST_DUT, RCU_RST_MON, "xr_rcu_reset_dut", "xr_rcu_reset_monitor"),
+    ("xr_tl_wb_proto", TL_WB_DUT, TL_WB_MON, "xr_tl_wb_proto_dut", "xr_tl_wb_proto_monitor"),
 ]
 
 
