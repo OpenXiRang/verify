@@ -1612,6 +1612,452 @@ module xr_iopmp_lock_monitor (
 endmodule
 """
 
+
+# 31. xrsubsys peripheral decode one-hot exclusivity & IRQ aggregation
+SUBSYS_DEC_DUT = r"""
+module xr_subsys_dec_dut (
+    input  logic [3:0] addr_hi,
+    input  logic       req_valid,
+    input  logic [2:0] irq_in,
+    output logic       sel_uart,
+    output logic       sel_gpio,
+    output logic       sel_timer,
+    output logic       sel_err,
+    output logic       irq_out
+);
+    assign sel_uart  = req_valid && (addr_hi == 4'h0);
+    assign sel_gpio  = req_valid && (addr_hi == 4'h1);
+    assign sel_timer = req_valid && (addr_hi == 4'h2);
+    assign sel_err   = req_valid && (addr_hi >= 4'h3);
+    assign irq_out   = |irq_in;
+endmodule
+"""
+
+SUBSYS_DEC_MON = r"""
+module xr_subsys_dec_monitor (
+    input logic [3:0] addr_hi, input logic req_valid, input logic [2:0] irq_in
+);
+    logic sel_uart, sel_gpio, sel_timer, sel_err, irq_out;
+    xr_subsys_dec_dut dut (.*);
+    always @(*) begin
+        if (req_valid) begin
+            assert ((sel_uart + sel_gpio + sel_timer + sel_err) == 3'd1);
+        end else begin
+            assert (!sel_uart && !sel_gpio && !sel_timer && !sel_err);
+        end
+        assert (irq_out == (|irq_in));
+    end
+endmodule
+"""
+
+# 32. lcctrl monotonic lifecycle progression
+LCCTRL_FSM_DUT = r"""
+module xr_lcctrl_fsm_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       adv_req,
+    input  logic       scrap_req,
+    output logic [2:0] lc_state
+);
+    // 0=RAW, 1=DEV, 2=PROD, 3=RMA, 4=SCRAP (monotonic non-decreasing)
+    logic [2:0] st_q;
+    assign lc_state = st_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            st_q <= 3'd0;
+        end else if (scrap_req) begin
+            st_q <= 3'd4;
+        end else if (adv_req && (st_q < 3'd4)) begin
+            st_q <= st_q + 3'd1;
+        end
+    end
+endmodule
+"""
+
+LCCTRL_FSM_MON = r"""
+module xr_lcctrl_fsm_monitor (
+    input logic clk, input logic rst_n, input logic adv_req, input logic scrap_req
+);
+    logic [2:0] lc_state;
+    xr_lcctrl_fsm_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(*) assume (lc_state <= 3'd4);
+    always @(posedge clk) begin
+        assert (lc_state <= 3'd4);
+        if (f_past_valid && !$past(rst_n)) assert (lc_state == 3'd0);
+        if (f_past_valid && $past(rst_n)) begin
+            assert (lc_state >= $past(lc_state));
+            if ($past(lc_state) == 3'd4) assert (lc_state == 3'd4);
+            if ($past(scrap_req)) assert (lc_state == 3'd4);
+        end
+    end
+endmodule
+"""
+
+# 33. alerthdl differential pair & escalation counter threshold
+ALERTHDL_ESC_DUT = r"""
+module xr_alerthdl_esc_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       alert_in,
+    input  logic       clr_in,
+    output logic       tx_p,
+    output logic       tx_n,
+    output logic       escalate_o,
+    output logic [2:0] esc_cnt
+);
+    logic [2:0] cnt_q;
+    assign tx_p       = alert_in;
+    assign tx_n       = ~alert_in;
+    assign esc_cnt    = cnt_q;
+    assign escalate_o = (cnt_q >= 3'd3);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            cnt_q <= 3'd0;
+        end else if (alert_in) begin
+            if (cnt_q < 3'd7) cnt_q <= cnt_q + 3'd1;
+        end else if (clr_in && (cnt_q < 3'd3)) begin
+            cnt_q <= 3'd0;
+        end
+    end
+endmodule
+"""
+
+ALERTHDL_ESC_MON = r"""
+module xr_alerthdl_esc_monitor (
+    input logic clk, input logic rst_n, input logic alert_in, input logic clr_in
+);
+    logic tx_p, tx_n, escalate_o;
+    logic [2:0] esc_cnt;
+    xr_alerthdl_esc_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (tx_p == ~tx_n);
+        assert (escalate_o == (esc_cnt >= 3'd3));
+        if (f_past_valid && !$past(rst_n)) assert (esc_cnt == 3'd0 && !escalate_o);
+        if (f_past_valid && $past(rst_n) && $past(escalate_o)) assert (escalate_o);
+        if (f_past_valid && $past(rst_n) && $past(alert_in) && ($past(esc_cnt) < 3'd7))
+            assert (esc_cnt == ($past(esc_cnt) + 3'd1));
+    end
+endmodule
+"""
+
+# 34. rng NIST SP 800-90B repetition-count health check
+RNG_HEALTH_DUT = r"""
+module xr_rng_health_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       sample_valid,
+    input  logic [7:0] sample_in,
+    output logic       out_valid,
+    output logic       health_err,
+    output logic [2:0] rep_cnt
+);
+    logic [7:0] last_q;
+    logic [2:0] cnt_q;
+    logic       err_q;
+    assign rep_cnt    = cnt_q;
+    assign health_err = err_q;
+    assign out_valid  = sample_valid && !err_q && !(sample_in == last_q && cnt_q >= 3'd3);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            last_q <= 8'd0;
+            cnt_q  <= 3'd0;
+            err_q  <= 1'b0;
+        end else if (sample_valid && !err_q) begin
+            if (sample_in == last_q) begin
+                if (cnt_q >= 3'd3) err_q <= 1'b1;
+                cnt_q <= cnt_q + 3'd1;
+            end else begin
+                last_q <= sample_in;
+                cnt_q  <= 3'd1;
+            end
+        end
+    end
+endmodule
+"""
+
+RNG_HEALTH_MON = r"""
+module xr_rng_health_monitor (
+    input logic clk, input logic rst_n, input logic sample_valid, input logic [7:0] sample_in
+);
+    logic out_valid, health_err;
+    logic [2:0] rep_cnt;
+    xr_rng_health_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (health_err) assert (!out_valid);
+        if (f_past_valid && !$past(rst_n)) assert (!health_err && rep_cnt == 3'd0);
+        if (f_past_valid && $past(rst_n) && $past(health_err)) assert (health_err);
+    end
+endmodule
+"""
+
+# 35. imsic MSI write-window delivery & claim/clear
+IMSIC_MSI_DUT = r"""
+module xr_imsic_msi_dut (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic msi_wr,
+    input  logic claim_en,
+    output logic eip_q,
+    output logic irq_out
+);
+    assign irq_out = eip_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) eip_q <= 1'b0;
+        else if (msi_wr) eip_q <= 1'b1;
+        else if (claim_en) eip_q <= 1'b0;
+    end
+endmodule
+"""
+
+IMSIC_MSI_MON = r"""
+module xr_imsic_msi_monitor (
+    input logic clk, input logic rst_n, input logic msi_wr, input logic claim_en
+);
+    logic eip_q, irq_out;
+    xr_imsic_msi_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (irq_out == eip_q);
+        if (f_past_valid && !$past(rst_n)) assert (!eip_q);
+        if (f_past_valid && $past(rst_n) && $past(msi_wr)) assert (eip_q);
+        if (f_past_valid && $past(rst_n) && !$past(msi_wr) && $past(claim_en)) assert (!eip_q);
+    end
+endmodule
+"""
+
+# 36. gic priority-mask gating & claim/EOI exclusivity
+GIC_PRIO_DUT = r"""
+module xr_gic_prio_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       irq_pend,
+    input  logic [3:0] irq_prio,
+    input  logic [3:0] pmask,
+    input  logic       ack_en,
+    input  logic       eoi_en,
+    output logic       irq_out,
+    output logic       active_q
+);
+    assign irq_out = irq_pend && !active_q && (irq_prio < pmask);
+    always_ff @(posedge clk) begin
+        if (!rst_n) active_q <= 1'b0;
+        else if (ack_en && irq_out) active_q <= 1'b1;
+        else if (eoi_en) active_q <= 1'b0;
+    end
+endmodule
+"""
+
+GIC_PRIO_MON = r"""
+module xr_gic_prio_monitor (
+    input logic clk, input logic rst_n, input logic irq_pend,
+    input logic [3:0] irq_prio, input logic [3:0] pmask, input logic ack_en, input logic eoi_en
+);
+    logic irq_out, active_q;
+    xr_gic_prio_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (active_q) assert (!irq_out);
+        if (irq_prio >= pmask) assert (!irq_out);
+        if (f_past_valid && !$past(rst_n)) assert (!active_q);
+        if (f_past_valid && $past(rst_n) && $past(ack_en) && $past(irq_out)) assert (active_q);
+    end
+endmodule
+"""
+
+# 37. efuse OTP monotonic fuse bits & lock immutability
+EFUSE_OTP_DUT = r"""
+module xr_efuse_otp_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       prog_en,
+    input  logic [7:0] prog_mask,
+    input  logic       lock_en,
+    output logic       locked_q,
+    output logic [7:0] fuse_q
+);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            locked_q <= 1'b0;
+            fuse_q   <= 8'd0;
+        end else begin
+            if (lock_en) locked_q <= 1'b1;
+            if (prog_en && !locked_q) fuse_q <= fuse_q | prog_mask;
+        end
+    end
+endmodule
+"""
+
+EFUSE_OTP_MON = r"""
+module xr_efuse_otp_monitor (
+    input logic clk, input logic rst_n, input logic prog_en, input logic [7:0] prog_mask, input logic lock_en
+);
+    logic locked_q;
+    logic [7:0] fuse_q;
+    xr_efuse_otp_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (!locked_q && fuse_q == 8'd0);
+        if (f_past_valid && $past(rst_n)) begin
+            // Monotonic OTP: blown bits never un-blow
+            assert (($past(fuse_q) & ~fuse_q) == 8'd0);
+            if ($past(locked_q)) begin
+                assert (locked_q);
+                assert (fuse_q == $past(fuse_q));
+            end
+        end
+    end
+endmodule
+"""
+
+# 38. rom read-only write rejection & deterministic readback
+ROM_RO_DUT = r"""
+module xr_rom_ro_dut (
+    input  logic        clk,
+    input  logic        rst_n,
+    input  logic        req_valid,
+    input  logic        req_write,
+    input  logic [3:0]  req_addr,
+    output logic        rsp_valid,
+    output logic        rsp_err,
+    output logic [31:0] rsp_rdata
+);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            rsp_valid <= 1'b0;
+            rsp_err   <= 1'b0;
+            rsp_rdata <= 32'd0;
+        end else begin
+            rsp_valid <= req_valid;
+            rsp_err   <= req_valid && req_write;
+            rsp_rdata <= (req_valid && !req_write) ? {28'hCAFE000, req_addr} : 32'd0;
+        end
+    end
+endmodule
+"""
+
+ROM_RO_MON = r"""
+module xr_rom_ro_monitor (
+    input logic clk, input logic rst_n, input logic req_valid, input logic req_write, input logic [3:0] req_addr
+);
+    logic rsp_valid, rsp_err;
+    logic [31:0] rsp_rdata;
+    xr_rom_ro_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (!rsp_valid && !rsp_err);
+        if (f_past_valid && $past(rst_n)) begin
+            assert (rsp_valid == $past(req_valid));
+            if ($past(req_valid) && $past(req_write)) assert (rsp_err && rsp_rdata == 32'd0);
+            if ($past(req_valid) && !$past(req_write)) assert (!rsp_err && rsp_rdata == {28'hCAFE000, $past(req_addr)});
+        end
+    end
+endmodule
+"""
+
+# 39. rvdbg Debug Module halted/running mutual exclusion
+RVDBG_DM_DUT = r"""
+module xr_rvdbg_dm_dut (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic dmactive,
+    input  logic haltreq,
+    input  logic resumereq,
+    output logic halted_q,
+    output logic running_q
+);
+    logic h_q;
+    assign halted_q  = dmactive && h_q;
+    assign running_q = dmactive && !h_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n || !dmactive) h_q <= 1'b0;
+        else if (haltreq) h_q <= 1'b1;
+        else if (resumereq) h_q <= 1'b0;
+    end
+endmodule
+"""
+
+RVDBG_DM_MON = r"""
+module xr_rvdbg_dm_monitor (
+    input logic clk, input logic rst_n, input logic dmactive, input logic haltreq, input logic resumereq
+);
+    logic halted_q, running_q;
+    xr_rvdbg_dm_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (!(halted_q && running_q));
+        if (dmactive) assert (halted_q || running_q);
+        else assert (!halted_q && !running_q);
+        if (f_past_valid && $past(rst_n) && $past(dmactive) && dmactive && $past(haltreq))
+            assert (halted_q);
+    end
+endmodule
+"""
+
+# 40. crc seed-init & deterministic step-update
+CRC_STEP_DUT = r"""
+module xr_crc_step_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       init_en,
+    input  logic       step_en,
+    input  logic [7:0] data_in,
+    output logic [7:0] crc_q
+);
+    always_ff @(posedge clk) begin
+        if (!rst_n) crc_q <= 8'hFF;
+        else if (init_en) crc_q <= 8'hFF;
+        else if (step_en) crc_q <= {crc_q[6:0], 1'b0} ^ data_in ^ (crc_q[7] ? 8'h07 : 8'h00);
+    end
+endmodule
+"""
+
+CRC_STEP_MON = r"""
+module xr_crc_step_monitor (
+    input logic clk, input logic rst_n, input logic init_en, input logic step_en, input logic [7:0] data_in
+);
+    logic [7:0] crc_q;
+    xr_crc_step_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && (!$past(rst_n) || $past(init_en))) assert (crc_q == 8'hFF);
+        if (f_past_valid && $past(rst_n) && !$past(init_en) && !$past(step_en))
+            assert (crc_q == $past(crc_q));
+        if (f_past_valid && $past(rst_n) && !$past(init_en) && $past(step_en))
+            assert (crc_q == ({$past(crc_q[6:0]), 1'b0} ^ $past(data_in) ^ ($past(crc_q[7]) ? 8'h07 : 8'h00)));
+    end
+endmodule
+"""
+
 SUITES = [
     ("xr_asmem", ASMEM_DUT, ASMEM_MON, "xr_asmem_dut", "xr_asmem_monitor"),
     ("xr_elastic", ELASTIC_DUT, ELASTIC_MON, "xr_elastic_dut", "xr_elastic_monitor"),
@@ -1643,6 +2089,16 @@ SUITES = [
     ("xr_rtc_alarm", RTC_ALARM_DUT, RTC_ALARM_MON, "xr_rtc_alarm_dut", "xr_rtc_alarm_monitor"),
     ("xr_pinmux_lock", PINMUX_LOCK_DUT, PINMUX_LOCK_MON, "xr_pinmux_lock_dut", "xr_pinmux_lock_monitor"),
     ("xr_iopmp_lock", IOPMP_LOCK_DUT, IOPMP_LOCK_MON, "xr_iopmp_lock_dut", "xr_iopmp_lock_monitor"),
+    ("xr_subsys_dec", SUBSYS_DEC_DUT, SUBSYS_DEC_MON, "xr_subsys_dec_dut", "xr_subsys_dec_monitor"),
+    ("xr_lcctrl_fsm", LCCTRL_FSM_DUT, LCCTRL_FSM_MON, "xr_lcctrl_fsm_dut", "xr_lcctrl_fsm_monitor"),
+    ("xr_alerthdl_esc", ALERTHDL_ESC_DUT, ALERTHDL_ESC_MON, "xr_alerthdl_esc_dut", "xr_alerthdl_esc_monitor"),
+    ("xr_rng_health", RNG_HEALTH_DUT, RNG_HEALTH_MON, "xr_rng_health_dut", "xr_rng_health_monitor"),
+    ("xr_imsic_msi", IMSIC_MSI_DUT, IMSIC_MSI_MON, "xr_imsic_msi_dut", "xr_imsic_msi_monitor"),
+    ("xr_gic_prio", GIC_PRIO_DUT, GIC_PRIO_MON, "xr_gic_prio_dut", "xr_gic_prio_monitor"),
+    ("xr_efuse_otp", EFUSE_OTP_DUT, EFUSE_OTP_MON, "xr_efuse_otp_dut", "xr_efuse_otp_monitor"),
+    ("xr_rom_ro", ROM_RO_DUT, ROM_RO_MON, "xr_rom_ro_dut", "xr_rom_ro_monitor"),
+    ("xr_rvdbg_dm", RVDBG_DM_DUT, RVDBG_DM_MON, "xr_rvdbg_dm_dut", "xr_rvdbg_dm_monitor"),
+    ("xr_crc_step", CRC_STEP_DUT, CRC_STEP_MON, "xr_crc_step_dut", "xr_crc_step_monitor"),
 ]
 
 
