@@ -26,6 +26,7 @@
 <tr><td align="center" valign="middle"><small><small>Difftest</small></small></td><td align="center" valign="middle"><small><small><code>difftest</code> · <code>difftest_gem5</code> · <code>multiarch</code></small></small></td><td align="center" valign="middle"><small><small>RVFI vs Spike, QEMU 10, gem5</small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>5-Arch ISA</small></small></td><td align="center" valign="middle"><small><small><code>arch_all</code></small></small></td><td align="center" valign="middle"><small><small>RV, LA, MP, AA, XX compliance &amp; extensions</small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>Formal Prove</small></small></td><td align="center" valign="middle"><small><small><code>formal_sim_ip</code> · <code>formal_oss_ip</code> · <code>formal_v3_prove</code></small></small></td><td align="center" valign="middle"><small><small>28 real-RTL BMC + 102 unbounded <code>sby mode prove</code> suites + <code>yosys mutate</code> (261/612 killed)</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>ShouMu SDK</small></small></td><td align="center" valign="middle"><small><small><code>shoumu</code></small></small></td><td align="center" valign="middle"><small><small><code>dts</code>/<code>svd</code>/<code>zig</code>/<code>rustc</code> + <code>-Wall -Werror</code> C firmware on real <code>soc-mcu</code> Bluesim RTL</small></small></td></tr>
 </table>
 </div>
 

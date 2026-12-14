@@ -35,6 +35,7 @@ SUITES: dict[str, list[str]] = {
     "formal_noc": [sys.executable, str(ROOT / "formal/run_noc_formal.py")],
     "formal_core_ip": [sys.executable, str(ROOT / "formal/run_core_ip_formal.py")],
     "formal_v3_prove": [sys.executable, str(ROOT / "formal/run_v3_prove_formal.py")],
+    "shoumu": [sys.executable, str(ROOT / "shoumu/run_shoumu_sdk.py")],
     "arch_rv_isa": [sys.executable, str(ROOT / "arch/run_rv_isa.py")],
     "arch_rv_ext": [sys.executable, str(ROOT / "arch/run_rv_ext.py")],
     "arch_la_isa": [sys.executable, str(ROOT / "arch/run_la_isa.py")],
@@ -76,7 +77,7 @@ PRESETS: dict[str, list[str]] = {
         "rtthread", "difftest", "multiarch", "lightsss", "difftest_la",
         "arch_rv_isa", "arch_rv_ext", "arch_la_isa", "arch_mp_isa",
         "arch_aa_isa", "arch_xx_isa", "arch_accel",
-        "formal_sim_ip", "formal_oss_ip", "formal_soc_ip", "formal_noc", "formal_core_ip", "formal_v3_prove",
+        "formal_sim_ip", "formal_oss_ip", "formal_soc_ip", "formal_noc", "formal_core_ip", "formal_v3_prove", "shoumu",
     ],
     "all": [
         "vhdl", "opensbi", "rustsbi", "drivers", "linux", "linux_nommu", "freebsd",
@@ -84,7 +85,7 @@ PRESETS: dict[str, list[str]] = {
         "difftest", "multiarch", "bench", "lightsss", "difftest_la",
         "arch_rv_isa", "arch_rv_ext", "arch_la_isa", "arch_mp_isa",
         "arch_aa_isa", "arch_xx_isa", "arch_accel",
-        "formal_sim_ip", "formal_oss_ip", "formal_soc_ip", "formal_noc", "formal_core_ip", "formal_v3_prove",
+        "formal_sim_ip", "formal_oss_ip", "formal_soc_ip", "formal_noc", "formal_core_ip", "formal_v3_prove", "shoumu",
     ],
 }
 

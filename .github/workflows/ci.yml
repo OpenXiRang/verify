@@ -217,3 +217,55 @@ jobs:
         run: |
           set -euo pipefail
           python3 run_all.py --profiles arch_all --idle-timeout 360 --max-timeout 2400
+
+  shoumu:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install RISC-V bare-metal GCC, dtc, rustc, and PyYAML
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl xz-utils gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf device-tree-compiler python3-yaml rustc
+      - name: Cache Zig 0.14.0
+        id: zig-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/tools/zig
+          key: zig-0.14.0-${{ runner.os }}
+      - name: Install Zig 0.14.0 if not cached
+        if: steps.zig-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/tools/zig
+          curl -fsSL -o /tmp/zig.tar.xz https://ziglang.org/download/0.14.0/zig-linux-x86_64-0.14.0.tar.xz
+          tar -xJf /tmp/zig.tar.xz -C ~/tools/zig --strip-components=1
+          rm -f /tmp/zig.tar.xz
+      - name: Cache BSC 2026.07.1
+        id: bsc-cache-smu
+        uses: actions/cache@v6
+        with:
+          path: ~/tools/bsc
+          key: bsc-2026.07.1-${{ runner.os }}
+      - name: Install BSC if not cached
+        if: steps.bsc-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/tools/bsc
+          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2026.07.1/bsc-2026.07.1-ubuntu-26.04.tar.gz
+          tar -xzf /tmp/bsc.tar.gz -C ~/tools/bsc --strip-components=1
+          rm -f /tmp/bsc.tar.gz
+      - name: Clone OpenXiRang xirang, examples, and soc-mcu dependency closure
+        run: |
+          set -euo pipefail
+          mkdir -p ~/xr/repos
+          git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
+          for r in xrabi xrchan xbar amba xrsubsys xrtrust xrphy xrmath rvcore ipmem ipirq iptimer ipsys ipserial examples; do
+            git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
+          done
+      - name: Run ShouMu SDK & soc-mcu Bluesim RTL Co-Simulation
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tools/zig:$HOME/tools/bsc/bin:$PATH"
+          python3 run_all.py --profiles shoumu
