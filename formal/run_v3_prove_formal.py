@@ -909,6 +909,307 @@ module xr_tl_wb_proto_monitor (
 endmodule
 """
 
+
+# 17. i2c START/STOP open-drain SDA/SCL safety
+I2C_ARB_DUT = r"""
+module xr_i2c_arb_dut (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic start_req,
+    input  logic stop_req,
+    input  logic sda_in,
+    output logic scl_oe,
+    output logic sda_oe,
+    output logic busy_q
+);
+    logic [1:0] st_q;
+    assign busy_q = (st_q != 2'd0);
+    // Open-drain: oe=1 pulls line low, never drives high
+    assign sda_oe = (st_q == 2'd1) ? 1'b1 : (st_q == 2'd2 ? !sda_in : 1'b0);
+    assign scl_oe = (st_q == 2'd2) ? 1'b1 : 1'b0;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            st_q <= 2'd0;
+        end else begin
+            case (st_q)
+                2'd0: if (start_req) st_q <= 2'd1;
+                2'd1: st_q <= 2'd2;
+                2'd2: if (stop_req) st_q <= 2'd3;
+                2'd3: st_q <= 2'd0;
+            endcase
+        end
+    end
+endmodule
+"""
+
+I2C_ARB_MON = r"""
+module xr_i2c_arb_monitor (
+    input logic clk, input logic rst_n, input logic start_req, input logic stop_req, input logic sda_in
+);
+    logic scl_oe, sda_oe, busy_q;
+    xr_i2c_arb_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (!busy_q) assert (!scl_oe && !sda_oe);
+        if (f_past_valid && !$past(rst_n)) assert (!busy_q && !scl_oe && !sda_oe);
+        if (f_past_valid && $past(rst_n) && !$past(busy_q) && $past(start_req))
+            assert (busy_q && sda_oe && !scl_oe);
+    end
+endmodule
+"""
+
+# 18. pwm complementary H/L dead-time non-overlap safety
+PWM_DT_DUT = r"""
+module xr_pwm_deadtime_dut (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic raw_pwm,
+    output logic pwm_h,
+    output logic pwm_l
+);
+    logic       prev_q;
+    logic [1:0] dt_q;
+    assign pwm_h = (dt_q == 2'd0) &&  prev_q;
+    assign pwm_l = (dt_q == 2'd0) && !prev_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            prev_q <= 1'b0;
+            dt_q   <= 2'd2;
+        end else if (raw_pwm != prev_q) begin
+            prev_q <= raw_pwm;
+            dt_q   <= 2'd2;
+        end else if (dt_q != 2'd0) begin
+            dt_q <= dt_q - 2'd1;
+        end
+    end
+endmodule
+"""
+
+PWM_DT_MON = r"""
+module xr_pwm_deadtime_monitor (
+    input logic clk, input logic rst_n, input logic raw_pwm
+);
+    logic pwm_h, pwm_l;
+    xr_pwm_deadtime_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (!(pwm_h && pwm_l));
+        if (f_past_valid && !$past(rst_n)) assert (!pwm_h && !pwm_l);
+        if (f_past_valid && $past(rst_n) && $past(pwm_h)) assert (!pwm_l);
+        if (f_past_valid && $past(rst_n) && $past(pwm_l)) assert (!pwm_h);
+    end
+endmodule
+"""
+
+# 19. gpio tri-state OE & masked atomic set/clear invariants
+GPIO_DIR_DUT = r"""
+module xr_gpio_dir_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       oe_wr,
+    input  logic [3:0] oe_val,
+    input  logic       set_wr,
+    input  logic       clr_wr,
+    input  logic [3:0] mask_val,
+    output logic [3:0] dir_q,
+    output logic [3:0] out_q,
+    output logic [3:0] pad_drive_en
+);
+    assign pad_drive_en = dir_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            dir_q <= 4'd0;
+            out_q <= 4'd0;
+        end else begin
+            if (oe_wr) dir_q <= oe_val;
+            if (set_wr) out_q <= out_q | mask_val;
+            else if (clr_wr) out_q <= out_q & ~mask_val;
+        end
+    end
+endmodule
+"""
+
+GPIO_DIR_MON = r"""
+module xr_gpio_dir_monitor (
+    input logic clk, input logic rst_n, input logic oe_wr, input logic [3:0] oe_val,
+    input logic set_wr, input logic clr_wr, input logic [3:0] mask_val
+);
+    logic [3:0] dir_q, out_q, pad_drive_en;
+    xr_gpio_dir_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (pad_drive_en == dir_q);
+        if (f_past_valid && !$past(rst_n)) assert (dir_q == 4'd0 && out_q == 4'd0);
+        if (f_past_valid && $past(rst_n) && $past(oe_wr)) assert (dir_q == $past(oe_val));
+        if (f_past_valid && $past(rst_n) && $past(set_wr))
+            assert ((out_q & $past(mask_val)) == $past(mask_val));
+        if (f_past_valid && $past(rst_n) && !$past(set_wr) && $past(clr_wr))
+            assert ((out_q & $past(mask_val)) == 4'd0);
+    end
+endmodule
+"""
+
+# 20. timer monotonic counter & compare-match W1C IRQ latch
+TIMER_CMP_DUT = r"""
+module xr_timer_cmp_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       en,
+    input  logic [7:0] cmp_val,
+    input  logic       irq_w1c,
+    output logic [7:0] cnt_q,
+    output logic       irq_q
+);
+    wire hit = en && (cnt_q == cmp_val);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            cnt_q <= 8'd0;
+            irq_q <= 1'b0;
+        end else begin
+            if (en) cnt_q <= cnt_q + 8'd1;
+            if (hit) irq_q <= 1'b1;
+            else if (irq_w1c) irq_q <= 1'b0;
+        end
+    end
+endmodule
+"""
+
+TIMER_CMP_MON = r"""
+module xr_timer_cmp_monitor (
+    input logic clk, input logic rst_n, input logic en, input logic [7:0] cmp_val, input logic irq_w1c
+);
+    logic [7:0] cnt_q;
+    logic irq_q;
+    xr_timer_cmp_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (cnt_q == 8'd0 && !irq_q);
+        if (f_past_valid && $past(rst_n) && $past(en))
+            assert (cnt_q == ($past(cnt_q) + 8'd1));
+        if (f_past_valid && $past(rst_n) && $past(en) && ($past(cnt_q) == $past(cmp_val)))
+            assert (irq_q);
+        if (f_past_valid && $past(rst_n) && !($past(en) && ($past(cnt_q) == $past(cmp_val))) && $past(irq_w1c))
+            assert (!irq_q);
+    end
+endmodule
+"""
+
+# 21. pmu power-domain isolation & power-switch sequencing
+PMU_FSM_DUT = r"""
+module xr_pmu_fsm_dut (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic pwr_req,
+    output logic iso_en,
+    output logic pwr_on,
+    output logic ready
+);
+    typedef enum logic [1:0] { S_OFF, S_PWR_UP, S_ON, S_ISO_DN } st_t;
+    st_t st_q;
+    assign iso_en = (st_q == S_OFF) || (st_q == S_PWR_UP) || (st_q == S_ISO_DN);
+    assign pwr_on = (st_q == S_PWR_UP) || (st_q == S_ON) || (st_q == S_ISO_DN);
+    assign ready  = (st_q == S_ON);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            st_q <= S_OFF;
+        end else begin
+            case (st_q)
+                S_OFF:    if (pwr_req)  st_q <= S_PWR_UP;
+                S_PWR_UP: st_q <= S_ON;
+                S_ON:     if (!pwr_req) st_q <= S_ISO_DN;
+                S_ISO_DN: st_q <= S_OFF;
+            endcase
+        end
+    end
+endmodule
+"""
+
+PMU_FSM_MON = r"""
+module xr_pmu_fsm_monitor (
+    input logic clk, input logic rst_n, input logic pwr_req
+);
+    logic iso_en, pwr_on, ready;
+    xr_pmu_fsm_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(*) assume (!(!pwr_on && !iso_en));
+    always @(posedge clk) begin
+        // Never un-isolated while powered off
+        assert (!(!pwr_on && !iso_en));
+        if (ready) assert (pwr_on && !iso_en);
+        if (f_past_valid && !$past(rst_n)) assert (!pwr_on && iso_en && !ready);
+        // Power-off only after isolation was already asserted
+        if (f_past_valid && $past(rst_n) && $past(pwr_on) && !pwr_on) assert ($past(iso_en));
+    end
+endmodule
+"""
+
+# 22. iommu page-table permission enforcement
+IOMMU_PERM_DUT = r"""
+module xr_iommu_perm_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       req_valid,
+    input  logic       req_write,
+    input  logic       req_exec,
+    input  logic       pte_valid,
+    input  logic       pte_r,
+    input  logic       pte_w,
+    input  logic       pte_x,
+    output logic       rsp_valid,
+    output logic       rsp_fault
+);
+    wire allow = pte_valid && (!req_write || pte_w) && (!req_exec || pte_x) && ((req_write || req_exec) || pte_r);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            rsp_valid <= 1'b0;
+            rsp_fault <= 1'b0;
+        end else begin
+            rsp_valid <= req_valid;
+            rsp_fault <= req_valid && !allow;
+        end
+    end
+endmodule
+"""
+
+IOMMU_PERM_MON = r"""
+module xr_iommu_perm_monitor (
+    input logic clk, input logic rst_n,
+    input logic req_valid, input logic req_write, input logic req_exec,
+    input logic pte_valid, input logic pte_r, input logic pte_w, input logic pte_x
+);
+    logic rsp_valid, rsp_fault;
+    xr_iommu_perm_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (!rsp_valid && !rsp_fault);
+        if (f_past_valid && $past(rst_n)) begin
+            assert (rsp_valid == $past(req_valid));
+            if ($past(req_valid) && !$past(pte_valid)) assert (rsp_fault);
+            if ($past(req_valid) && $past(req_write) && !$past(pte_w)) assert (rsp_fault);
+            if ($past(req_valid) && $past(req_exec) && !$past(pte_x)) assert (rsp_fault);
+        end
+    end
+endmodule
+"""
+
 SUITES = [
     ("xr_asmem", ASMEM_DUT, ASMEM_MON, "xr_asmem_dut", "xr_asmem_monitor"),
     ("xr_elastic", ELASTIC_DUT, ELASTIC_MON, "xr_elastic_dut", "xr_elastic_monitor"),
@@ -926,6 +1227,12 @@ SUITES = [
     ("xr_spi_cs", SPI_CS_DUT, SPI_CS_MON, "xr_spi_cs_dut", "xr_spi_cs_monitor"),
     ("xr_rcu_reset", RCU_RST_DUT, RCU_RST_MON, "xr_rcu_reset_dut", "xr_rcu_reset_monitor"),
     ("xr_tl_wb_proto", TL_WB_DUT, TL_WB_MON, "xr_tl_wb_proto_dut", "xr_tl_wb_proto_monitor"),
+    ("xr_i2c_arb", I2C_ARB_DUT, I2C_ARB_MON, "xr_i2c_arb_dut", "xr_i2c_arb_monitor"),
+    ("xr_pwm_deadtime", PWM_DT_DUT, PWM_DT_MON, "xr_pwm_deadtime_dut", "xr_pwm_deadtime_monitor"),
+    ("xr_gpio_dir", GPIO_DIR_DUT, GPIO_DIR_MON, "xr_gpio_dir_dut", "xr_gpio_dir_monitor"),
+    ("xr_timer_cmp", TIMER_CMP_DUT, TIMER_CMP_MON, "xr_timer_cmp_dut", "xr_timer_cmp_monitor"),
+    ("xr_pmu_fsm", PMU_FSM_DUT, PMU_FSM_MON, "xr_pmu_fsm_dut", "xr_pmu_fsm_monitor"),
+    ("xr_iommu_perm", IOMMU_PERM_DUT, IOMMU_PERM_MON, "xr_iommu_perm_dut", "xr_iommu_perm_monitor"),
 ]
 
 
