@@ -84,13 +84,10 @@ def main() -> int:
         ws = tmp / "ws"
         bsc_dirs = _mount_ws(repos_root, ws)
 
-        # 1. Export ShouMu bundle for soc-mcu
-        tar_path = tmp / "soc_mcu_bsp.tar.gz"
-        _run([sys.executable, "-m", "xirang.cli", "-p", str(ws), "export", "soc-mcu", "-f", "shoumu", "-o", str(tar_path)], env=env)
+        # 1. Inspect & unpack ShouMu bundle for soc-mcu via smu CLI
+        _run([sys.executable, "-m", "xirang.smu", "-p", str(ws), "info", "soc-mcu"], env=env)
         unpack = tmp / "unpack"
-        unpack.mkdir()
-        with tarfile.open(tar_path, "r:gz") as tf:
-            tf.extractall(unpack, filter="data")
+        _run([sys.executable, "-m", "xirang.smu", "-p", str(ws), "unpack", "soc-mcu", "-o", str(unpack)], env=env)
         bsp = unpack / "soc_mcu_bsp"
         required = [
             "manifest.json", "include/soc.h", "include/soc_irqs.h",
@@ -125,6 +122,11 @@ def main() -> int:
             if pname in z_bases:
                 assert z_bases[pname] == paddr, f"SVD vs Zig mismatch for {pname}: {paddr:#x} vs {z_bases[pname]:#x}"
         assert svd_bases, "No peripherals found in soc.svd"
+        assert "plat" not in c_bases, "Phantom PLAT_BASE should be flattened away"
+        assert c_bases["plat_clint0"] == 0x02000000
+        assert c_bases["plat_gpio0"] == 0x02010000
+        assert c_bases["plat_uart0"] == 0x02020000
+        assert c_bases["plat_timer0"] == 0x02030000
         print(f"SVD/C/Zig cross-check OK: {len(svd_bases)} peripherals matched")
 
         # 4. Zig compile & test against generated root.zig
@@ -134,8 +136,8 @@ def main() -> int:
             'const soc = @import("root.zig");\n'
             'test "shoumu addresses" {\n'
             '    try std.testing.expectEqual(@as(usize, 0x80000000), soc.mem_base);\n'
-            '    try std.testing.expectEqual(@as(usize, 0x02000000), soc.plat_base);\n'
-            '    try std.testing.expectEqual(@as(usize, 0x00020000), soc.uart0_base);\n'
+            '    try std.testing.expectEqual(@as(usize, 0x02000000), soc.plat_clint0_base);\n'
+            '    try std.testing.expectEqual(@as(usize, 0x02020000), soc.plat_uart0_base);\n'
             '    try std.testing.expectEqual(@as(usize, 0x10001100), soc.uart1_base);\n'
             '}\n',
             encoding="utf-8",
@@ -151,7 +153,7 @@ def main() -> int:
         rs_probe.write_text(
             "#![no_std]\n"
             f"{rs_consts}\n"
-            "pub fn check_uart_offset() -> usize { UART0_BASE }\n",
+            "pub fn check_uart_offset() -> usize { PLAT_UART0_BASE }\n",
             encoding="utf-8",
         )
         _run(["rustc", "--edition", "2024", "--crate-type", "lib", "-D", "warnings",
@@ -186,10 +188,10 @@ def main() -> int:
             '#include "gpio.h"\n'
             '#include "aclint.h"\n'
             "int main(void) {\n"
-            "    REG32(PLAT_BASE + UART0_BASE, UART_DIV) = 0x1A5u;\n"
-            "    uint32_t uart_rb = REG32(PLAT_BASE + UART0_BASE, UART_DIV);\n"
-            "    REG32(PLAT_BASE + CLINT0_BASE, 0x4000u) = 0x123u;\n"
-            "    uint32_t clint_rb = REG32(PLAT_BASE + CLINT0_BASE, 0x4000u);\n"
+            "    REG32(PLAT_UART0_BASE, UART_DIV) = 0x1A5u;\n"
+            "    uint32_t uart_rb = REG32(PLAT_UART0_BASE, UART_DIV);\n"
+            "    REG32(PLAT_CLINT0_BASE, 0x4000u) = 0x123u;\n"
+            "    uint32_t clint_rb = REG32(PLAT_CLINT0_BASE, 0x4000u);\n"
             "    REG32(MEM_BASE, 0x3E0u) = 0x534D5521u;\n"
             "    REG32(MEM_BASE, 0x3E4u) = uart_rb;\n"
             "    REG32(MEM_BASE, 0x3E8u) = clint_rb;\n"
