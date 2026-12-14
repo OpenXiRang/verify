@@ -4,7 +4,11 @@ from __future__ import annotations
 import pathlib
 import shutil
 import subprocess
+import concurrent.futures
+import os
 import tempfile
+
+from v3_prove_domains import DOMAIN_SUITES
 
 # 1. xrchan asMem single-beat passthrough + burst-rejection
 ASMEM_DUT = r"""
@@ -2108,16 +2112,17 @@ def run_cmd(cmd: list[str], cwd: pathlib.Path, check: bool = True) -> subprocess
 
 def main() -> int:
     work = pathlib.Path(tempfile.mkdtemp(prefix="oxr_v3_prove_"))
-    try:
-        total_muts = 0
-        total_killed = 0
-        for name, dut_sv, mon_sv, dut_top, mon_top in SUITES:
-            sdir = work / name
-            sdir.mkdir(parents=True, exist_ok=True)
-            (sdir / "dut.sv").write_text(dut_sv, encoding="utf-8")
-            (sdir / "monitor.sv").write_text(mon_sv, encoding="utf-8")
-            (sdir / "prove.sby").write_text(
-                f"""[options]
+    all_suites = SUITES + DOMAIN_SUITES
+    workers = min(4, os.cpu_count() or 2)
+
+    def _run_one(item: tuple[str, str, str, str, str]) -> tuple[str, int, int]:
+        name, dut_sv, mon_sv, dut_top, mon_top = item
+        sdir = work / name
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "dut.sv").write_text(dut_sv.lstrip(), encoding="utf-8")
+        (sdir / "monitor.sv").write_text(mon_sv.lstrip(), encoding="utf-8")
+        (sdir / "prove.sby").write_text(
+            f"""[options]
 mode prove
 depth 10
 
@@ -2125,35 +2130,33 @@ depth 10
 smtbmc bitwuzla
 
 [script]
-read -formal -sv dut.sv monitor.sv
+read -formal -sv dut.sv
+read -formal -sv monitor.sv
 prep -top {mon_top}
 
 [files]
 dut.sv
 monitor.sv
 """,
-                encoding="utf-8",
-            )
-            res = run_cmd(["sby", "-f", "prove.sby"], cwd=sdir, check=False)
-            if res.returncode != 0 or "DONE (PASS, rc=0)" not in res.stdout:
-                print(res.stdout)
-                print(res.stderr)
-                raise SystemExit(f"FAIL: {name} unbounded mode prove did not pass")
-            print(f"[v3-prove] PASS {name}: unbounded k-induction (DONE PASS rc=0)", flush=True)
+            encoding="utf-8",
+        )
+        res = run_cmd(["sby", "-f", "prove.sby"], cwd=sdir, check=False)
+        if res.returncode != 0 or "DONE (PASS, rc=0)" not in res.stdout:
+            raise RuntimeError(f"FAIL: {name} unbounded mode prove did not pass\n{res.stdout}\n{res.stderr}")
 
-            mut_ys = (
-                f"read_verilog -sv -formal dut.sv; "
-                f"hierarchy -top {dut_top}; proc; opt; "
-                f"mutate -list 6 -seed 2026 -o mutants.txt {dut_top}"
-            )
-            mres = run_cmd(["yosys", "-q", "-p", mut_ys], cwd=sdir, check=False)
-            if mres.returncode != 0 or not (sdir / "mutants.txt").is_file():
-                raise SystemExit(f"FAIL: {name} yosys mutate failed")
-            muts = [ln.strip() for ln in (sdir / "mutants.txt").read_text(encoding="utf-8").splitlines() if ln.strip()]
-            killed = 0
-            for idx, mut in enumerate(muts, 1):
-                (sdir / f"mut_{idx}.sby").write_text(
-                    f"""[options]
+        mut_ys = (
+            f"read_verilog -sv -formal dut.sv; "
+            f"hierarchy -top {dut_top}; proc; opt; "
+            f"mutate -list 6 -seed 2026 -o mutants.txt {dut_top}"
+        )
+        mres = run_cmd(["yosys", "-q", "-p", mut_ys], cwd=sdir, check=False)
+        if mres.returncode != 0 or not (sdir / "mutants.txt").is_file():
+            raise RuntimeError(f"FAIL: {name} yosys mutate failed")
+        muts = [ln.strip() for ln in (sdir / "mutants.txt").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        killed = 0
+        for idx, mut in enumerate(muts, 1):
+            (sdir / f"mut_{idx}.sby").write_text(
+                f"""[options]
 mode bmc
 depth 8
 
@@ -2173,18 +2176,25 @@ prep -top {mon_top}
 dut.sv
 monitor.sv
 """,
-                    encoding="utf-8",
-                )
-                r = run_cmd(["sby", "-f", f"mut_{idx}.sby"], cwd=sdir, check=False)
-                if r.returncode != 0 and "DONE (FAIL" in r.stdout:
-                    killed += 1
-            total_muts += len(muts)
-            total_killed += killed
-            print(f"[v3-prove] {name} mutate kill score: {killed}/{len(muts)}", flush=True)
-            if killed == 0:
-                raise SystemExit(f"FAIL: {name} 0 mutants killed — properties may be vacuous!")
+                encoding="utf-8",
+            )
+            r = run_cmd(["sby", "-f", f"mut_{idx}.sby"], cwd=sdir, check=False)
+            if r.returncode != 0 and "DONE (FAIL" in r.stdout:
+                killed += 1
+        if killed == 0:
+            raise RuntimeError(f"FAIL: {name} 0 mutants killed — properties may be vacuous!")
+        return name, killed, len(muts)
 
-        print(f"[v3-prove] TOTAL: {len(SUITES)}/{len(SUITES)} mode prove PASS | mutate kill: {total_killed}/{total_muts}", flush=True)
+    total_killed = 0
+    total_muts = 0
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            for name, killed, nmuts in ex.map(_run_one, all_suites):
+                total_killed += killed
+                total_muts += nmuts
+                print(f"[v3-prove] PASS {name}: unbounded k-induction | mutate kill: {killed}/{nmuts}", flush=True)
+
+        print(f"[v3-prove] TOTAL: {len(all_suites)}/{len(all_suites)} mode prove PASS | mutate kill: {total_killed}/{total_muts}", flush=True)
         print("FORMAL_V3_PROVE_PASS", flush=True)
         return 0
     finally:
