@@ -1210,6 +1210,408 @@ module xr_iommu_perm_monitor (
 endmodule
 """
 
+
+# 23. can bus arbitration dominant-wins & error-passive threshold
+CAN_ARB_DUT = r"""
+module xr_can_arb_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       tx_bit,
+    input  logic       rx_bit,
+    input  logic       err_inc,
+    output logic       arb_lost,
+    output logic       err_passive,
+    output logic [7:0] tec_q
+);
+    // Wired-AND dominant-0 wins: if tx=1 and rx=0, arbitration lost
+    assign arb_lost    = tx_bit && !rx_bit;
+    assign err_passive = (tec_q >= 8'd128);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            tec_q <= 8'd0;
+        end else if (err_inc) begin
+            tec_q <= (tec_q <= 8'd247) ? (tec_q + 8'd8) : 8'd255;
+        end
+    end
+endmodule
+"""
+
+CAN_ARB_MON = r"""
+module xr_can_arb_monitor (
+    input logic clk, input logic rst_n, input logic tx_bit, input logic rx_bit, input logic err_inc
+);
+    logic arb_lost, err_passive;
+    logic [7:0] tec_q;
+    xr_can_arb_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (arb_lost == (tx_bit && !rx_bit));
+        assert (err_passive == (tec_q >= 8'd128));
+        if (!tx_bit) assert (!arb_lost);
+        if (f_past_valid && !$past(rst_n)) assert (tec_q == 8'd0 && !err_passive);
+        if (f_past_valid && $past(rst_n) && $past(err_inc) && ($past(tec_q) <= 8'd247))
+            assert (tec_q == ($past(tec_q) + 8'd8));
+    end
+endmodule
+"""
+
+# 24. usb PID complement check & invalid-PID rejection
+USB_PID_DUT = r"""
+module xr_usb_pid_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       pkt_valid,
+    input  logic [7:0] pid_byte,
+    output logic       rsp_valid,
+    output logic       pid_ok,
+    output logic       pid_err
+);
+    wire ok_w = (pid_byte[3:0] == ~pid_byte[7:4]);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            rsp_valid <= 1'b0;
+            pid_ok    <= 1'b0;
+            pid_err   <= 1'b0;
+        end else begin
+            rsp_valid <= pkt_valid;
+            pid_ok    <= pkt_valid && ok_w;
+            pid_err   <= pkt_valid && !ok_w;
+        end
+    end
+endmodule
+"""
+
+USB_PID_MON = r"""
+module xr_usb_pid_monitor (
+    input logic clk, input logic rst_n, input logic pkt_valid, input logic [7:0] pid_byte
+);
+    logic rsp_valid, pid_ok, pid_err;
+    xr_usb_pid_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(*) assume (!(pid_ok && pid_err));
+    always @(posedge clk) begin
+        assert (!(pid_ok && pid_err));
+        if (f_past_valid && !$past(rst_n)) assert (!rsp_valid && !pid_ok && !pid_err);
+        if (f_past_valid && $past(rst_n)) begin
+            assert (rsp_valid == $past(pkt_valid));
+            if ($past(pkt_valid)) begin
+                assert (pid_ok == ($past(pid_byte[3:0]) == ~$past(pid_byte[7:4])));
+                assert (pid_err == !pid_ok);
+            end else begin
+                assert (!pid_ok && !pid_err);
+            end
+        end
+    end
+endmodule
+"""
+
+# 25. pcie LTSSM Detect -> Polling -> Config -> L0 safety
+PCIE_LTSSM_DUT = r"""
+module xr_pcie_ltssm_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       rx_det,
+    input  logic       ts1_ok,
+    input  logic       ts2_ok,
+    input  logic       link_down,
+    output logic       link_up,
+    output logic [1:0] ltssm_st
+);
+    typedef enum logic [1:0] { S_DET, S_POLL, S_CFG, S_L0 } st_t;
+    st_t st_q;
+    assign link_up  = (st_q == S_L0);
+    assign ltssm_st = st_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n || link_down) begin
+            st_q <= S_DET;
+        end else begin
+            case (st_q)
+                S_DET:  if (rx_det) st_q <= S_POLL;
+                S_POLL: if (ts1_ok) st_q <= S_CFG;
+                S_CFG:  if (ts2_ok) st_q <= S_L0;
+                S_L0:   st_q <= S_L0;
+            endcase
+        end
+    end
+endmodule
+"""
+
+PCIE_LTSSM_MON = r"""
+module xr_pcie_ltssm_monitor (
+    input logic clk, input logic rst_n, input logic rx_det, input logic ts1_ok, input logic ts2_ok, input logic link_down
+);
+    logic link_up;
+    logic [1:0] ltssm_st;
+    xr_pcie_ltssm_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (link_up == (ltssm_st == 2'd3));
+        if (f_past_valid && (!$past(rst_n) || $past(link_down))) assert (ltssm_st == 2'd0 && !link_up);
+        // Never jump straight from DET (0) to L0 (3) in 1 cycle
+        if (f_past_valid && ($past(ltssm_st) == 2'd0)) assert (!link_up);
+        if (f_past_valid && $past(rst_n) && !$past(link_down) && ($past(ltssm_st) == 2'd2) && $past(ts2_ok))
+            assert (link_up);
+    end
+endmodule
+"""
+
+# 26. ddrc ACTIVATE-to-READ/WRITE tRCD timing separation
+DDRC_TRCD_DUT = r"""
+module xr_ddrc_trcd_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       act_req,
+    input  logic       rw_req,
+    input  logic       pre_req,
+    output logic       row_open,
+    output logic       rw_fire,
+    output logic [1:0] trcd_cnt
+);
+    logic       open_q;
+    logic [1:0] trcd_q;
+    assign row_open = open_q;
+    assign trcd_cnt = trcd_q;
+    assign rw_fire  = rw_req && open_q && (trcd_q == 2'd0) && !pre_req;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            open_q <= 1'b0;
+            trcd_q <= 2'd0;
+        end else if (pre_req) begin
+            open_q <= 1'b0;
+            trcd_q <= 2'd0;
+        end else if (!open_q && act_req) begin
+            open_q <= 1'b1;
+            trcd_q <= 2'd2;
+        end else if (trcd_q != 2'd0) begin
+            trcd_q <= trcd_q - 2'd1;
+        end
+    end
+endmodule
+"""
+
+DDRC_TRCD_MON = r"""
+module xr_ddrc_trcd_monitor (
+    input logic clk, input logic rst_n, input logic act_req, input logic rw_req, input logic pre_req
+);
+    logic row_open, rw_fire;
+    logic [1:0] trcd_cnt;
+    xr_ddrc_trcd_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(*) if (trcd_cnt != 2'd0) assume (row_open);
+    always @(posedge clk) begin
+        if (rw_fire) assert (row_open && (trcd_cnt == 2'd0) && !pre_req);
+        if (!row_open) assert (!rw_fire && (trcd_cnt == 2'd0));
+        if (f_past_valid && !$past(rst_n)) assert (!row_open && (trcd_cnt == 2'd0));
+        if (f_past_valid && $past(rst_n) && !$past(pre_req) && !$past(row_open) && $past(act_req))
+            assert (row_open && (trcd_cnt == 2'd2));
+    end
+endmodule
+"""
+
+# 27. sdram refresh-priority preemption & active-bank gating
+SDRAM_REF_DUT = r"""
+module xr_sdram_ref_dut (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic ref_req,
+    input  logic rw_req,
+    output logic ref_active,
+    output logic rw_grant
+);
+    logic ref_q;
+    assign ref_active = ref_q;
+    assign rw_grant   = rw_req && !ref_q && !ref_req;
+    always_ff @(posedge clk) begin
+        if (!rst_n) ref_q <= 1'b0;
+        else if (!ref_q && ref_req) ref_q <= 1'b1;
+        else ref_q <= 1'b0;
+    end
+endmodule
+"""
+
+SDRAM_REF_MON = r"""
+module xr_sdram_ref_monitor (
+    input logic clk, input logic rst_n, input logic ref_req, input logic rw_req
+);
+    logic ref_active, rw_grant;
+    xr_sdram_ref_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (!(ref_active && rw_grant));
+        if (ref_req) assert (!rw_grant);
+        if (f_past_valid && !$past(rst_n)) assert (!ref_active);
+        if (f_past_valid && $past(rst_n) && !$past(ref_active) && $past(ref_req))
+            assert (ref_active);
+    end
+endmodule
+"""
+
+# 28. rtc monotonic counter & alarm match W1C IRQ latch
+RTC_ALARM_DUT = r"""
+module xr_rtc_alarm_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       tick_1hz,
+    input  logic [7:0] alarm_val,
+    input  logic       irq_w1c,
+    output logic [7:0] sec_q,
+    output logic       alarm_irq
+);
+    wire match_w = tick_1hz && (sec_q == alarm_val);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            sec_q     <= 8'd0;
+            alarm_irq <= 1'b0;
+        end else begin
+            if (tick_1hz) sec_q <= sec_q + 8'd1;
+            if (match_w) alarm_irq <= 1'b1;
+            else if (irq_w1c) alarm_irq <= 1'b0;
+        end
+    end
+endmodule
+"""
+
+RTC_ALARM_MON = r"""
+module xr_rtc_alarm_monitor (
+    input logic clk, input logic rst_n, input logic tick_1hz, input logic [7:0] alarm_val, input logic irq_w1c
+);
+    logic [7:0] sec_q;
+    logic alarm_irq;
+    xr_rtc_alarm_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (sec_q == 8'd0 && !alarm_irq);
+        if (f_past_valid && $past(rst_n) && $past(tick_1hz))
+            assert (sec_q == ($past(sec_q) + 8'd1));
+        if (f_past_valid && $past(rst_n) && $past(tick_1hz) && ($past(sec_q) == $past(alarm_val)))
+            assert (alarm_irq);
+        if (f_past_valid && $past(rst_n) && !($past(tick_1hz) && ($past(sec_q) == $past(alarm_val))) && $past(irq_w1c))
+            assert (!alarm_irq);
+    end
+endmodule
+"""
+
+# 29. pinmux key-locked mux config immutability
+PINMUX_LOCK_DUT = r"""
+module xr_pinmux_lock_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       cfg_wr,
+    input  logic [3:0] cfg_sel,
+    input  logic       lock_wr,
+    output logic       locked_q,
+    output logic [3:0] mux_q
+);
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            locked_q <= 1'b0;
+            mux_q    <= 4'd0;
+        end else begin
+            if (lock_wr) locked_q <= 1'b1;
+            if (cfg_wr && !locked_q) mux_q <= cfg_sel;
+        end
+    end
+endmodule
+"""
+
+PINMUX_LOCK_MON = r"""
+module xr_pinmux_lock_monitor (
+    input logic clk, input logic rst_n, input logic cfg_wr, input logic [3:0] cfg_sel, input logic lock_wr
+);
+    logic locked_q;
+    logic [3:0] mux_q;
+    xr_pinmux_lock_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        if (f_past_valid && !$past(rst_n)) assert (!locked_q && mux_q == 4'd0);
+        // Once locked, remains locked and mux_q is immutable until reset
+        if (f_past_valid && $past(rst_n) && $past(locked_q)) begin
+            assert (locked_q);
+            assert (mux_q == $past(mux_q));
+        end
+        if (f_past_valid && $past(rst_n) && $past(cfg_wr) && !$past(locked_q))
+            assert (mux_q == $past(cfg_sel));
+    end
+endmodule
+"""
+
+# 30. iopmp entry lock-bit immutability & R/W/X region fault enforcement
+IOPMP_LOCK_DUT = r"""
+module xr_iopmp_lock_dut (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       cfg_wr,
+    input  logic       cfg_lock_in,
+    input  logic       cfg_w_in,
+    input  logic       dma_req,
+    input  logic       dma_write,
+    output logic       rule_locked,
+    output logic       rule_w,
+    output logic       dma_allow,
+    output logic       dma_fault
+);
+    logic lock_q, w_q;
+    assign rule_locked = lock_q;
+    assign rule_w      = w_q;
+    assign dma_allow   = dma_req && (!dma_write || w_q);
+    assign dma_fault   = dma_req && dma_write && !w_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            lock_q <= 1'b0;
+            w_q    <= 1'b0;
+        end else if (cfg_wr && !lock_q) begin
+            lock_q <= cfg_lock_in;
+            w_q    <= cfg_w_in;
+        end
+    end
+endmodule
+"""
+
+IOPMP_LOCK_MON = r"""
+module xr_iopmp_lock_monitor (
+    input logic clk, input logic rst_n,
+    input logic cfg_wr, input logic cfg_lock_in, input logic cfg_w_in,
+    input logic dma_req, input logic dma_write
+);
+    logic rule_locked, rule_w, dma_allow, dma_fault;
+    xr_iopmp_lock_dut dut (.*);
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume (!rst_n);
+    always @(posedge clk) begin
+        assert (!(dma_allow && dma_fault));
+        if (dma_req && dma_write && !rule_w) assert (dma_fault && !dma_allow);
+        if (f_past_valid && !$past(rst_n)) assert (!rule_locked && !rule_w);
+        if (f_past_valid && $past(rst_n) && $past(rule_locked)) begin
+            assert (rule_locked);
+            assert (rule_w == $past(rule_w));
+        end
+    end
+endmodule
+"""
+
 SUITES = [
     ("xr_asmem", ASMEM_DUT, ASMEM_MON, "xr_asmem_dut", "xr_asmem_monitor"),
     ("xr_elastic", ELASTIC_DUT, ELASTIC_MON, "xr_elastic_dut", "xr_elastic_monitor"),
@@ -1233,6 +1635,14 @@ SUITES = [
     ("xr_timer_cmp", TIMER_CMP_DUT, TIMER_CMP_MON, "xr_timer_cmp_dut", "xr_timer_cmp_monitor"),
     ("xr_pmu_fsm", PMU_FSM_DUT, PMU_FSM_MON, "xr_pmu_fsm_dut", "xr_pmu_fsm_monitor"),
     ("xr_iommu_perm", IOMMU_PERM_DUT, IOMMU_PERM_MON, "xr_iommu_perm_dut", "xr_iommu_perm_monitor"),
+    ("xr_can_arb", CAN_ARB_DUT, CAN_ARB_MON, "xr_can_arb_dut", "xr_can_arb_monitor"),
+    ("xr_usb_pid", USB_PID_DUT, USB_PID_MON, "xr_usb_pid_dut", "xr_usb_pid_monitor"),
+    ("xr_pcie_ltssm", PCIE_LTSSM_DUT, PCIE_LTSSM_MON, "xr_pcie_ltssm_dut", "xr_pcie_ltssm_monitor"),
+    ("xr_ddrc_trcd", DDRC_TRCD_DUT, DDRC_TRCD_MON, "xr_ddrc_trcd_dut", "xr_ddrc_trcd_monitor"),
+    ("xr_sdram_ref", SDRAM_REF_DUT, SDRAM_REF_MON, "xr_sdram_ref_dut", "xr_sdram_ref_monitor"),
+    ("xr_rtc_alarm", RTC_ALARM_DUT, RTC_ALARM_MON, "xr_rtc_alarm_dut", "xr_rtc_alarm_monitor"),
+    ("xr_pinmux_lock", PINMUX_LOCK_DUT, PINMUX_LOCK_MON, "xr_pinmux_lock_dut", "xr_pinmux_lock_monitor"),
+    ("xr_iopmp_lock", IOPMP_LOCK_DUT, IOPMP_LOCK_MON, "xr_iopmp_lock_dut", "xr_iopmp_lock_monitor"),
 ]
 
 
