@@ -182,14 +182,14 @@ jobs:
           set -euo pipefail
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
-          for r in xrabi xrmath xrchan xrtrust xrphy amba noc ipmem ipirq ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel; do
+          for r in xrabi xrmath xrchan xrtrust xrphy amba noc ipmem ipirq iptimer ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
       - name: Run SBY BMC formal verification suite
         run: |
           set -euo pipefail
           export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"
-          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc,formal_v3_prove
+          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc,formal_core_ip,formal_v3_prove
 
   arch-isa:
     runs-on: ubuntu-26.04
