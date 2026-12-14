@@ -35,6 +35,7 @@ SUITES: dict[str, list[str]] = {
     "formal_noc": [sys.executable, str(ROOT / "formal/run_noc_formal.py")],
     "formal_core_ip": [sys.executable, str(ROOT / "formal/run_core_ip_formal.py")],
     "formal_domain_ip": [sys.executable, str(ROOT / "formal/run_domain_ip_formal.py")],
+    "formal_all_l4": [sys.executable, str(ROOT / "formal/run_all_l4_formal.py")],
     "formal_v3_prove": [sys.executable, str(ROOT / "formal/run_v3_prove_formal.py")],
     "shoumu": [sys.executable, str(ROOT / "shoumu/run_shoumu_sdk.py")],
     "arch_rv_isa": [sys.executable, str(ROOT / "arch/run_rv_isa.py")],

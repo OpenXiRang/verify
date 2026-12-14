@@ -141,7 +141,7 @@ jobs:
 
   formal:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Install base Python dependencies
@@ -182,14 +182,14 @@ jobs:
           set -euo pipefail
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
-          for r in xrabi xrmath xrchan xrtrust xrphy amba noc ipmem ipirq iptimer ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel ipmedia ipnet; do
+          for r in xrabi xrmath xrchan xrtrust xrphy amba obi avalon wishbone noc ipmem ipirq iptimer ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel ipmedia ipnet; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
       - name: Run SBY BMC formal verification suite
         run: |
           set -euo pipefail
           export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"
-          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc,formal_core_ip,formal_domain_ip,formal_v3_prove
+          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc,formal_core_ip,formal_domain_ip,formal_all_l4,formal_v3_prove
 
   arch-isa:
     runs-on: ubuntu-26.04
