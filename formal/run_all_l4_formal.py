@@ -526,7 +526,7 @@ def main() -> int:
 
     env, xr_repos_resolved, _ = resolve_tool_env()
     solver = "bitwuzla" if shutil.which("bitwuzla", path=env["PATH"]) else "z3"
-    xr_repos = pathlib.Path(os.environ.get("XR_REPOS", str(ROOT.parent))).resolve()
+    xr_repos = xr_repos_resolved
     if BUILD.exists():
         shutil.rmtree(BUILD)
     BUILD.mkdir(parents=True)
