@@ -38,6 +38,7 @@ SUITES: dict[str, list[str]] = {
     "formal_all_l4": [sys.executable, str(ROOT / "formal/run_all_l4_formal.py")],
     "formal_v3_prove": [sys.executable, str(ROOT / "formal/run_v3_prove_formal.py")],
     "shoumu": [sys.executable, str(ROOT / "shoumu/run_shoumu_sdk.py")],
+    "jtag_debug": [sys.executable, str(ROOT / "jtag/run_jtag_debug.py")],
     "arch_rv_isa": [sys.executable, str(ROOT / "arch/run_rv_isa.py")],
     "arch_rv_ext": [sys.executable, str(ROOT / "arch/run_rv_ext.py")],
     "arch_la_isa": [sys.executable, str(ROOT / "arch/run_la_isa.py")],
