@@ -1,0 +1,13 @@
+[package]
+name = "embassy_app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+critical-section = { version = "1.2", features = ["restore-state-bool"] }
+embassy-executor = { version = "0.7", features = ["arch-spin", "executor-thread"] }
+embassy-futures = "0.1"
+embassy-sync = "0.6"
+embassy-time = { version = "0.4", features = ["tick-hz-10_000_000"] }
+embassy-time-driver = "0.2"
+embassy-time-queue-utils = "0.1"

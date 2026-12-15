@@ -17,12 +17,21 @@ SUITES: dict[str, list[str]] = {
     "drivers": [sys.executable, str(ROOT / "drivers/run_hw_drivers.py")],
     "linux": [sys.executable, str(ROOT / "os/run_linux.py")],
     "linux_nommu": [sys.executable, str(ROOT / "os/run_linux_nommu.py")],
+    "sys_caps": [sys.executable, str(ROOT / "os/run_sys_caps.py")],
+    "userspace_full": [sys.executable, str(ROOT / "os/run_userspace.py")],
+    "containers_p8s": [sys.executable, str(ROOT / "os/run_containers_p8s.py")],
     "freebsd": [sys.executable, str(ROOT / "os/run_freebsd.py")],
+    "boot_matrix": [sys.executable, str(ROOT / "boot/run_boot_matrix.py")],
     "freertos": [sys.executable, str(ROOT / "rtos/run_freertos.py")],
+    "embassy": [sys.executable, str(ROOT / "rtos/run_embassy.py")],
     "threadx": [sys.executable, str(ROOT / "rtos/run_threadx.py")],
     "rtthread": [sys.executable, str(ROOT / "rtos/run_rtthread.py")],
     "nuttx": [sys.executable, str(ROOT / "rtos/run_nuttx.py")],
     "zephyr": [sys.executable, str(ROOT / "rtos/run_zephyr.py")],
+    "nested_vmm": [sys.executable, str(ROOT / "sim/run_nested_vmm.py")],
+    "topo_smp": [sys.executable, str(ROOT / "topo/run_smp_matrix.py")],
+    "topo_amp": [sys.executable, str(ROOT / "topo/run_amp_matrix.py")],
+    "topo_noc": [sys.executable, str(ROOT / "topo/run_noc_mesh.py")],
     "difftest": [sys.executable, str(ROOT / "difftest/difftest.py"), "--engines", "rvcore,spike,qemu"],
     "difftest_gem5": [sys.executable, str(ROOT / "difftest/difftest.py"), "--engines", "rvcore,spike,qemu,gem5"],
     "multiarch": [sys.executable, str(ROOT / "difftest/difftest_multiarch.py")],
@@ -74,6 +83,24 @@ PRESETS: dict[str, list[str]] = {
     ],
     "core_accel": [
         "arch_accel", "arch_rv_ext",
+    ],
+    "boot_all": [
+        "boot_matrix",
+    ],
+    "topo_mcu": [
+        "freertos", "embassy",
+    ],
+    "topo_mpu": [
+        "boot_matrix", "sys_caps",
+    ],
+    "topo_smp": [
+        "sys_caps", "containers_p8s", "userspace_full",
+    ],
+    "topo_amp_suite": [
+        "topo_amp",
+    ],
+    "topo_noc_suite": [
+        "topo_noc",
     ],
     "fast": [
         "vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx",

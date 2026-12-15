@@ -243,7 +243,7 @@ jobs:
           tar -xJf /tmp/zig.tar.xz -C ~/tools/zig --strip-components=1
           rm -f /tmp/zig.tar.xz
       - name: Cache BSC 2026.07.1
-        id: bsc-cache-smu
+        id: bsc-cache
         uses: actions/cache@v6
         with:
           path: ~/tools/bsc
@@ -322,3 +322,112 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"
           python3 run_all.py --profiles jtag_debug
+
+  boot-matrix:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install multi-arch QEMU, UEFI firmware, clang/lld, and FAT tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-riscv qemu-system-x86 qemu-system-arm \
+            qemu-efi-riscv64 qemu-efi-aarch64 ovmf u-boot-qemu opensbi \
+            clang lld dosfstools mtools gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf
+      - name: Run OpenSBI, RustSBI, U-Boot, and 3-Arch EDK2 UEFI Boot Matrix
+        run: python3 run_all.py --profiles boot_matrix
+
+  sys-caps:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU and RISC-V cross toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-linux-gnu libc6-dev-riscv64-cross cpio
+      - name: Run Linux System Capabilities (pthread, ptrace, eBPF, Swap)
+        run: python3 run_all.py --profiles sys_caps
+
+  userspace-full:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU, C/C++/Go/Rust cross toolchains, and cpio
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-riscv gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libc6-dev-riscv64-cross golang-go cpio curl
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add riscv64gc-unknown-linux-gnu
+      - name: Run BusyBox Full Sweep, Cron, HTTP/TCP Server, and Languages Matrix
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          python3 run_all.py --profiles userspace_full
+
+  containers-p8s:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU, Go, RISC-V GCC, and cpio
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-linux-gnu libc6-dev-riscv64-cross golang-go cpio
+      - name: Run 2-Cgroup Container Isolation + Prometheus Distributed Cluster
+        run: python3 run_all.py --profiles containers_p8s
+
+  embassy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU RV32 and Rust riscv32imac target
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv curl
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add riscv32imac-unknown-none-elf
+      - name: Run Rust Embassy Async RTOS
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          python3 run_all.py --profiles embassy
+
+  nested-vmm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install x86_64 + riscv64 QEMU and binutils
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-riscv opensbi gcc-riscv64-linux-gnu cpio
+      - name: Run Nested VMM (OS-on-OS QEMU)
+        run: python3 run_all.py --profiles nested_vmm
+
+  topo-amp-noc:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU RV32/RV64 and RISC-V toolchains
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf cpio
+      - name: Run Heterogeneous AMP and 4-Node 2x2 Mesh NoC Suites
+        run: python3 run_all.py --profiles topo_amp,topo_noc

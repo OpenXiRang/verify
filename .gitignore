@@ -2,5 +2,7 @@
 !.git*
 _*
 build/
+target/
 __pycache__/
 *.pyc
+*.lock
