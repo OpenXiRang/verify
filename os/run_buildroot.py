@@ -12,34 +12,12 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from qemu_util import download, run_pty
+from run_sys_caps import ensure_alpine_riscv64
 
 CACHE_ROOT = pathlib.Path(os.environ.get("XR_OS_CACHE", str(pathlib.Path.home() / ".cache/xr-os")))
 BUILDROOT_URL = "https://github.com/buildroot/buildroot/archive/refs/tags/2026.11.tar.gz"
-ALPINE_RV64_LATEST = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/riscv64/latest-releases.yaml"
-
-
-def ensure_alpine_vmlinuz(cache: pathlib.Path) -> pathlib.Path:
-    cache.mkdir(parents=True, exist_ok=True)
-    vmlinuz = cache / "vmlinuz-lts"
-    if vmlinuz.exists():
-        return vmlinuz
-    base = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/riscv64"
-    req = urllib.request.Request(ALPINE_RV64_LATEST, headers={"User-Agent": "OpenXiRang-Verify/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        txt = resp.read().decode("utf-8")
-    uboot_m = re.search(r"file:\s*(alpine-uboot-[\d.]+-riscv64\.tar\.gz)", txt)
-    assert uboot_m, "Cannot locate alpine-uboot release"
-    tar_ub = cache / uboot_m.group(1)
-    download(f"{base}/{uboot_m.group(1)}", tar_ub)
-    with tarfile.open(tar_ub, "r:gz") as tf:
-        for mem in tf.getmembers():
-            if mem.name.endswith("/vmlinuz-lts") or mem.name == "boot/vmlinuz-lts":
-                f = tf.extractfile(mem)
-                assert f is not None
-                vmlinuz.write_bytes(f.read())
-                break
-    return vmlinuz
 
 
 def build_buildroot_rootfs(cache: pathlib.Path) -> pathlib.Path:
@@ -91,7 +69,7 @@ def main() -> int:
     br_cache = CACHE_ROOT / "buildroot"
     br_cache.mkdir(parents=True, exist_ok=True)
     alpine_cache = CACHE_ROOT / "alpine-riscv64"
-    vmlinuz = ensure_alpine_vmlinuz(alpine_cache)
+    vmlinuz, _ = ensure_alpine_riscv64(alpine_cache)
     base_cpio_gz = build_buildroot_rootfs(br_cache)
 
     work = ROOT / "build/buildroot"
