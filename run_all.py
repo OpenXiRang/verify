@@ -63,6 +63,10 @@ SUITES: dict[str, list[str]] = {
     "arch_aa_isa": [sys.executable, str(ROOT / "arch/run_aa_isa.py")],
     "arch_xx_isa": [sys.executable, str(ROOT / "arch/run_xx_isa.py")],
     "arch_accel": [sys.executable, str(ROOT / "arch/run_accel.py")],
+    "tui_pyte": [sys.executable, str(ROOT / "tui/run_tui_pyte.py")],
+    "gui_x11_wayland": [sys.executable, str(ROOT / "gui/run_x11_wayland.py")],
+    "gui_toolkits": [sys.executable, str(ROOT / "gui/run_toolkits.py")],
+    "gui_webkit": [sys.executable, str(ROOT / "gui/run_webkit.py")],
 }
 
 PRESETS: dict[str, list[str]] = {
@@ -113,6 +117,9 @@ PRESETS: dict[str, list[str]] = {
     "distros_heavy": [
         "openharmony", "sim_engines", "windows_server",
         "ubuntu_systemd", "buildroot", "openkylin", "openruyi", "qemu11",
+    ],
+    "gui_tui": [
+        "tui_pyte", "gui_x11_wayland", "gui_toolkits", "gui_webkit",
     ],
     "fast": [
         "vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx",

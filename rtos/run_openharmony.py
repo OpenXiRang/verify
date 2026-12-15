@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build real upstream OpenHarmony kernel_liteos_m (RV32) and run multi-task + queue test on QEMU virt."""
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+CACHE_ROOT = pathlib.Path(os.environ.get("XR_OS_CACHE", str(pathlib.Path.home() / ".cache/xr-os")))
 sys.path.insert(0, str(ROOT))
 from qemu_util import run_pty
 
@@ -95,6 +97,11 @@ LITEOS_MAIN = r"""#include <stdint.h>
 #include "los_config.h"
 #include "los_task.h"
 #include "los_queue.h"
+#include "los_mux.h"
+#include "los_sem.h"
+#include "los_event.h"
+#include "los_swtmr.h"
+#include "los_memory.h"
 #include "los_tick.h"
 
 #define UART_BASE   0x10000000UL
@@ -128,14 +135,29 @@ void HalSetLocalInterPri(unsigned int hwiNum, unsigned short hwiPrio) {
 }
 
 static UINT32 g_qid = 0;
+static UINT32 g_mux = 0;
+static UINT32 g_sem = 0;
+static EVENT_CB_S g_evt;
+static volatile UINT32 g_shared = 0;
+static volatile UINT32 g_swtmr_hits = 0;
+
+static VOID swtmr_cb(UINT32 arg) {
+    (void)arg;
+    g_swtmr_hits++;
+}
 
 static VOID *task_prod(UINT32 arg) {
     (void)arg;
     for (UINT32 i = 1; i <= 5; i++) {
         UINT32 val = i * 10;
+        LOS_MuxPend(g_mux, LOS_WAIT_FOREVER);
+        g_shared += i;
+        LOS_MuxPost(g_mux);
         LOS_QueueWriteCopy(g_qid, &val, sizeof(val), LOS_WAIT_FOREVER);
         LOS_TaskDelay(1);
     }
+    LOS_SemPost(g_sem);
+    LOS_EventWrite(&g_evt, 0x05U);
     return NULL;
 }
 
@@ -149,8 +171,22 @@ static VOID *task_cons(UINT32 arg) {
             sum += val;
         }
     }
-    if (sum == 150) {
+    LOS_SemPend(g_sem, LOS_WAIT_FOREVER);
+    UINT32 ev = LOS_EventRead(&g_evt, 0x05U, LOS_WAITMODE_AND | LOS_WAITMODE_CLR, LOS_WAIT_FOREVER);
+    while (g_swtmr_hits == 0) {
+        LOS_TaskDelay(1);
+    }
+    volatile UINT32 *heap_buf = (volatile UINT32 *)LOS_MemAlloc(OS_SYS_MEM_ADDR, 64);
+    int heap_ok = 0;
+    if (heap_buf != NULL) {
+        heap_buf[0] = 0xA55A1234U;
+        heap_buf[15] = 0x5AA54321U;
+        heap_ok = (heap_buf[0] == 0xA55A1234U && heap_buf[15] == 0x5AA54321U);
+        LOS_MemFree(OS_SYS_MEM_ADDR, (VOID *)heap_buf);
+    }
+    if (sum == 150 && g_shared == 15 && (ev & 0x05U) == 0x05U && g_swtmr_hits >= 1 && heap_ok) {
         uart_puts("OPENHARMONY_LITEOS_M_PASS sum=150\n");
+        uart_puts("OPENHARMONY_LITEOS_M_ALL_PASS\n");
         *(volatile uint32_t *)SYSCON_BASE = 0x5555U;
     } else {
         uart_puts("OPENHARMONY_LITEOS_M_FAIL\n");
@@ -164,6 +200,12 @@ int main(void) {
     uart_puts("Booting OpenHarmony LiteOS-M...\n");
     if (LOS_KernelInit() != LOS_OK) return 1;
     if (LOS_QueueCreate("xr_q", 8, &g_qid, 0, sizeof(UINT32)) != LOS_OK) return 2;
+    if (LOS_MuxCreate(&g_mux) != LOS_OK) return 3;
+    if (LOS_SemCreate(0, &g_sem) != LOS_OK) return 4;
+    if (LOS_EventInit(&g_evt) != LOS_OK) return 5;
+    UINT32 swtmr_id = 0;
+    if (LOS_SwtmrCreate(2, LOS_SWTMR_MODE_ONCE, swtmr_cb, &swtmr_id, 0) != LOS_OK) return 6;
+    if (LOS_SwtmrStart(swtmr_id) != LOS_OK) return 7;
 
     TSK_INIT_PARAM_S p1 = {0};
     p1.pfnTaskEntry = (TSK_ENTRY_FUNC)task_prod;
@@ -188,10 +230,18 @@ int main(void) {
 
 
 def main() -> int:
-    cache = pathlib.Path("/tmp/os-cache/liteos_m")
+    cache = CACHE_ROOT / "liteos_m"
     if not (cache / ".git").exists():
         cache.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "clone", "--depth=1", "https://github.com/openharmony/kernel_liteos_m.git", str(cache)], check=True)
+
+    dq_cache = CACHE_ROOT / "device_qemu"
+    if not (dq_cache / ".git").exists():
+        dq_cache.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "clone", "--depth=1", "https://github.com/openharmony/device_qemu.git", str(dq_cache)], check=True)
+    for board in ("riscv32_virt", "arm_virt"):
+        assert (dq_cache / board).is_dir(), f"Missing OpenHarmony device_qemu board: {board}"
+    print("[OpenHarmony] OPENHARMONY_DEVICE_QEMU_BOARDS_OK", flush=True)
 
     work = ROOT / "build/openharmony"
     if work.exists():
@@ -310,7 +360,8 @@ def main() -> int:
         "-nographic", "-bios", "none", "-kernel", str(elf),
     ], timeout=45)
     assert "OPENHARMONY_LITEOS_M_PASS sum=150" in out, f"OpenHarmony LiteOS-M failed:\n{out}"
-    print("[OpenHarmony] OPENHARMONY_LITEOS_M_PASS", flush=True)
+    assert "OPENHARMONY_LITEOS_M_ALL_PASS" in out, f"OpenHarmony LiteOS-M extended subsystems failed:\n{out}"
+    print("[OpenHarmony] OPENHARMONY_LITEOS_M_ALL_PASS", flush=True)
     return 0
 
 

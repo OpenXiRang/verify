@@ -1,0 +1,62 @@
+name: gui-tui
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 4 1,16 * *"
+
+jobs:
+  build-alpine-gui-image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache Alpine RISC-V64 GUI rootfs
+        id: cache-gui-img
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/xr-os/alpine-gui-rv64
+            ~/.cache/xr-os/alpine-riscv64
+          key: xr-alpine-gui-rv64-v1-${{ runner.os }}
+      - name: Build Alpine GUI rootfs if cache miss
+        if: steps.cache-gui-img.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils e2fsprogs cpio gzip xz-utils
+          python3 gui/alpine_gui_image.py
+
+  gui-tui-matrix:
+    needs: build-alpine-gui-image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - tui_pyte
+          - gui_x11_wayland
+          - gui_toolkits
+          - gui_webkit
+    steps:
+      - uses: actions/checkout@v7
+      - name: Restore Alpine RISC-V64 GUI rootfs
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/xr-os/alpine-gui-rv64
+            ~/.cache/xr-os/alpine-riscv64
+          key: xr-alpine-gui-rv64-v1-${{ runner.os }}
+      - name: Install QEMU & pyte dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils python3-pyte
+      - name: Run ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          python3 run_all.py --profiles "${{ matrix.suite }}"

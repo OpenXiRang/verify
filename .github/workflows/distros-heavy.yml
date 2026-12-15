@@ -33,6 +33,8 @@ jobs:
             ~/.cache/xr-os/openkylin
             ~/.cache/xr-os/openruyi
             ~/.cache/xr-os/qemu11/install
+            ~/.cache/xr-os/liteos_m
+            ~/.cache/xr-os/device_qemu
           key: xr-os-${{ matrix.suite }}-v1-${{ runner.os }}
       - name: Cache Spike simulator (sim_engines)
         if: matrix.suite == 'sim_engines'
@@ -53,7 +55,7 @@ jobs:
               sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf device-tree-compiler libboost-regex-dev libboost-system-dev
               ;;
             windows_server)
-              sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf clang lld dosfstools mtools mingw-w64 wine64
+              sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf clang lld dosfstools mtools mingw-w64 wine64 xvfb
               ;;
             ubuntu_systemd)
               sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils qemu-efi-riscv64 dosfstools mtools
