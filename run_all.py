@@ -67,6 +67,7 @@ SUITES: dict[str, list[str]] = {
     "gui_x11_wayland": [sys.executable, str(ROOT / "gui/run_x11_wayland.py")],
     "gui_toolkits": [sys.executable, str(ROOT / "gui/run_toolkits.py")],
     "gui_webkit": [sys.executable, str(ROOT / "gui/run_webkit.py")],
+    "openharmony_std": [sys.executable, str(ROOT / "os/run_openharmony_std.py")],
 }
 
 PRESETS: dict[str, list[str]] = {
@@ -115,7 +116,7 @@ PRESETS: dict[str, list[str]] = {
         "topo_noc",
     ],
     "distros_heavy": [
-        "openharmony", "sim_engines", "windows_server",
+        "openharmony", "openharmony_std", "sim_engines", "windows_server",
         "ubuntu_systemd", "buildroot", "openkylin", "openruyi", "qemu11",
     ],
     "gui_tui": [

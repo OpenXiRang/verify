@@ -14,6 +14,7 @@ jobs:
       matrix:
         suite:
           - openharmony
+          - openharmony_std
           - sim_engines
           - windows_server
           - ubuntu_systemd
@@ -35,6 +36,7 @@ jobs:
             ~/.cache/xr-os/qemu11/install
             ~/.cache/xr-os/liteos_m
             ~/.cache/xr-os/device_qemu
+            ~/.cache/xr-os/openharmony-oniro-x86_64
           key: xr-os-${{ matrix.suite }}-v1-${{ runner.os }}
       - name: Cache Spike simulator (sim_engines)
         if: matrix.suite == 'sim_engines'
@@ -50,6 +52,10 @@ jobs:
           case "${{ matrix.suite }}" in
             openharmony)
               sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-unknown-elf
+              ;;
+            openharmony_std)
+              sudo apt-get install -y --no-install-recommends qemu-system-x86 unzip curl
+              sudo chmod 666 /dev/kvm 2>/dev/null || true
               ;;
             sim_engines)
               sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf device-tree-compiler libboost-regex-dev libboost-system-dev
