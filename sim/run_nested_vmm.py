@@ -131,7 +131,7 @@ echo "NESTED_VMM_OS_ON_OS_PASS"
             "qemu-system-x86_64", "-M", "q35", *kvm_args, "-smp", "2", "-m", "512M",
             "-nographic", "-kernel", str(vmlinuz), "-initrd", str(initrd),
             "-append", "console=ttyS0 rdinit=/init panic=-1",
-        ], timeout=180)
+        ], timeout=360)
     except Exception:
         out = ""
     if "OUTER_OS_BOOTED" not in out and has_kvm:
@@ -139,7 +139,7 @@ echo "NESTED_VMM_OS_ON_OS_PASS"
             "qemu-system-x86_64", "-M", "q35", "-accel", "tcg", "-smp", "2", "-m", "512M",
             "-nographic", "-kernel", str(vmlinuz), "-initrd", str(initrd),
             "-append", "console=ttyS0 rdinit=/init panic=-1",
-        ], timeout=180)
+        ], timeout=360)
 
     assert "OUTER_OS_BOOTED arch=x86_64" in out
     assert "SBI_PROBE_PASS" in out

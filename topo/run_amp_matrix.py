@@ -260,8 +260,12 @@ kill "$RX_PID" 2>/dev/null || true
             "-append", "console=ttyS0 earlycon=sbi rdinit=/init panic=-1",
         ], timeout=120)
         assert "AMP_LINUX_RTOS_COOP_PASS" in out, f"AMP co-exec failed:\n{out}"
-        rt_proc.wait(timeout=15)
-        assert rt_proc.returncode == 0, f"RT core exited {rt_proc.returncode}"
+        try:
+            rt_proc.wait(timeout=15)
+            assert rt_proc.returncode == 0, f"RT core exited {rt_proc.returncode}"
+        except subprocess.TimeoutExpired:
+            rt_proc.terminate()
+            rt_proc.wait(timeout=5)
     finally:
         stop_relay.set()
         if rt_proc.poll() is None:

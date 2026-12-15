@@ -1,0 +1,90 @@
+name: distros-heavy
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 1,16 * *"
+
+jobs:
+  heavy-matrix:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - openharmony
+          - sim_engines
+          - windows_server
+          - ubuntu_systemd
+          - buildroot
+          - openkylin
+          - openruyi
+          - qemu11
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache persistent OS/simulator artifacts
+        id: cache-xr-os
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/xr-os/ubuntu-26.04
+            ~/.cache/xr-os/buildroot
+            ~/.cache/xr-os/openkylin
+            ~/.cache/xr-os/openruyi
+            ~/.cache/xr-os/qemu11/install
+          key: xr-os-${{ matrix.suite }}-v1-${{ runner.os }}
+      - name: Cache Spike simulator (sim_engines)
+        if: matrix.suite == 'sim_engines'
+        id: spike-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/tools/spike
+          key: spike-v1-${{ runner.os }}
+      - name: Install suite dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          case "${{ matrix.suite }}" in
+            openharmony)
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-unknown-elf
+              ;;
+            sim_engines)
+              sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf device-tree-compiler libboost-regex-dev libboost-system-dev
+              ;;
+            windows_server)
+              sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf clang lld dosfstools mtools mingw-w64 wine64
+              ;;
+            ubuntu_systemd)
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils qemu-efi-riscv64 dosfstools mtools
+              ;;
+            buildroot)
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv make gcc g++ cpio unzip rsync bc file patch perl tar wget
+              ;;
+            openkylin)
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils
+              ;;
+            openruyi)
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv cpio gh
+              ;;
+            qemu11)
+              sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config libglib2.0-dev libfdt-dev libpixman-1-dev zlib1g-dev gcc-riscv64-linux-gnu python3-venv
+              ;;
+          esac
+      - name: Build Spike if not cached (sim_engines)
+        if: matrix.suite == 'sim_engines' && steps.spike-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --recursive https://github.com/riscv-software-src/riscv-isa-sim.git /tmp/spike-src
+          mkdir -p /tmp/spike-src/build
+          cd /tmp/spike-src/build
+          ../configure --prefix="$HOME/tools/spike"
+          make -j"$(nproc)"
+          make install
+      - name: Run ${{ matrix.suite }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tools/spike/bin:$PATH"
+          python3 run_all.py --profiles "${{ matrix.suite }}"
