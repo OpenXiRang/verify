@@ -62,7 +62,7 @@ jobs:
               sudo apt-get install -y --no-install-recommends qemu-system-riscv make gcc g++ cpio unzip rsync bc file patch perl tar wget
               ;;
             openkylin)
-              sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils qemu-efi-riscv64 u-boot-qemu
               ;;
             openruyi)
               sudo apt-get install -y --no-install-recommends qemu-system-riscv cpio

@@ -44,7 +44,8 @@ def main() -> int:
         marker.write_text("ok\n", encoding="utf-8")
 
     files = list(ext.rglob("*"))
-    fw = next((p for p in files if p.is_file() and ("fw_payload" in p.name or "u-boot" in p.name.lower() or p.suffix in (".bin", ".elf"))), None)
+    print("[openkylin] extracted:", [p.name for p in files if p.is_file()], flush=True)
+    fw = next((p for p in files if p.is_file() and ("fw_payload" in p.name or "u-boot" in p.name.lower() or p.suffix in (".bin", ".elf", ".fd"))), None)
     img = next((p for p in files if p.is_file() and p.suffix in (".qcow2", ".img", ".raw") and p.stat().st_size > 10_000_000), None)
     assert img is not None, f"No disk image found in {ext}: {[p.name for p in files if p.is_file()]}"
 
@@ -63,10 +64,22 @@ def main() -> int:
         "qemu-system-riscv64", "-M", "virt", "-cpu", "rva23s64", "-smp", "2", "-m", "1024M",
         "-nographic",
     ]
+    edk2_code = pathlib.Path("/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd")
+    edk2_vars = pathlib.Path("/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd")
+    uboot_elf = pathlib.Path("/usr/lib/u-boot/qemu-riscv64_smode/uboot.elf")
     if fw is not None and "fw_" in fw.name:
         cmd.extend(["-bios", str(fw)])
     elif fw is not None:
         cmd.extend(["-bios", "default", "-kernel", str(fw)])
+    elif edk2_code.exists() and edk2_vars.exists():
+        vars_rw = work / "RISCV_VIRT_VARS.fd"
+        shutil.copy2(edk2_vars, vars_rw)
+        cmd.extend([
+            "-drive", f"if=pflash,format=raw,unit=0,file={edk2_code},readonly=on",
+            "-drive", f"if=pflash,format=raw,unit=1,file={vars_rw}",
+        ])
+    elif uboot_elf.exists():
+        cmd.extend(["-bios", "default", "-kernel", str(uboot_elf)])
     else:
         cmd.extend(["-bios", "default"])
 
