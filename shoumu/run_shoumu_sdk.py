@@ -206,9 +206,9 @@ def main() -> int:
         soc_h = (bsp / "include/soc.h").read_text(encoding="utf-8")
         zig_root = (bsp / "zig/src/root.zig").read_text(encoding="utf-8")
         c_bases = {m.group(1).lower(): int(m.group(2), 16)
-                   for m in re.finditer(r"#define\s+([A-Z0-9_]+)_BASE\s+0x([0-9a-fA-F]+)u", soc_h)}
-        z_bases = {m.group(1).lower(): int(m.group(2), 16)
-                   for m in re.finditer(r"pub const ([a-z0-9_]+)_base: usize = 0x([0-9a-fA-F]+);", zig_root)}
+                   for m in re.finditer(r"#define\s+([A-Z0-9_]+)_BASE\s+\(\(uintptr_t\)0x([0-9a-fA-F]+)UL\)", soc_h)}
+        z_bases = {re.sub(r"(?<!^)(?=[A-Z0-9])", "_", m.group(1)).lower().replace("__", "_"): int(m.group(2), 16)
+                   for m in re.finditer(r"pub const ([A-Za-z0-9_]+) = struct \{\s+pub const base_addr: usize = 0x([0-9a-fA-F]+);", zig_root)}
         svd_root = ET.fromstring((bsp / "svd/soc.svd").read_text(encoding="utf-8"))
         svd_bases = {}
         for periph in svd_root.findall("./peripherals/peripheral"):
@@ -233,10 +233,10 @@ def main() -> int:
             'const std = @import("std");\n'
             'const soc = @import("root.zig");\n'
             'test "shoumu addresses" {\n'
-            '    try std.testing.expectEqual(@as(usize, 0x80000000), soc.mem_base);\n'
-            '    try std.testing.expectEqual(@as(usize, 0x02000000), soc.plat_clint0_base);\n'
-            '    try std.testing.expectEqual(@as(usize, 0x02020000), soc.plat_uart0_base);\n'
-            '    try std.testing.expectEqual(@as(usize, 0x10001100), soc.uart1_base);\n'
+            '    try std.testing.expectEqual(@as(usize, 0x02000000), soc.PlatClint0.base_addr);\n'
+            '    try std.testing.expectEqual(@as(usize, 0x02010000), soc.PlatGpio0.base_addr);\n'
+            '    try std.testing.expectEqual(@as(usize, 0x02020000), soc.PlatUart0.base_addr);\n'
+            '    try std.testing.expectEqual(@as(usize, 0x10001100), soc.Uart1.base_addr);\n'
             '}\n',
             encoding="utf-8",
         )
@@ -280,8 +280,11 @@ def main() -> int:
             encoding="utf-8",
         )
         (fw_dir / "app.c").write_text(
+            '#include <stdint.h>\n'
             '#include "soc.h"\n'
             '#include "soc_irqs.h"\n'
+            '#define REG32(base, off) (*(volatile uint32_t *)((uintptr_t)(base) + (off)))\n'
+            '#ifndef MEM_BASE\n#define MEM_BASE ((uintptr_t)0x80000000UL)\n#endif\n'
             '#include "uart.h"\n'
             '#include "gpio.h"\n'
             '#include "aclint.h"\n'
