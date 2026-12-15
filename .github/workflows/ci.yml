@@ -367,7 +367,7 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
-          rustup target add riscv64gc-unknown-linux-gnu
+          rustup target add riscv64gc-unknown-linux-musl
       - name: Run BusyBox Full Sweep, Cron, HTTP/TCP Server, and Languages Matrix
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"

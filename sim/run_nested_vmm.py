@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify nested VMM (OS-on-OS): outer x86_64 Linux guest running inner qemu-system-riscv64 booting OpenSBI + sbi_probe."""
 import gzip
+import os
 import pathlib
 import re
 import shutil
@@ -123,7 +124,8 @@ echo "NESTED_VMM_OS_ON_OS_PASS"
     )
     initrd.write_bytes(cpio_proc.stdout)
 
-    kvm_args = ["-enable-kvm", "-cpu", "host"] if pathlib.Path("/dev/kvm").exists() else ["-accel", "tcg"]
+    has_kvm = pathlib.Path("/dev/kvm").exists() and os.access("/dev/kvm", os.R_OK | os.W_OK)
+    kvm_args = ["-enable-kvm", "-cpu", "host"] if has_kvm else ["-accel", "tcg"]
     try:
         _, out = run_pty([
             "qemu-system-x86_64", "-M", "q35", *kvm_args, "-smp", "2", "-m", "512M",
@@ -131,14 +133,13 @@ echo "NESTED_VMM_OS_ON_OS_PASS"
             "-append", "console=ttyS0 rdinit=/init panic=-1",
         ], timeout=180)
     except Exception:
-        if "-enable-kvm" in kvm_args:
-            _, out = run_pty([
-                "qemu-system-x86_64", "-M", "q35", "-accel", "tcg", "-smp", "2", "-m", "512M",
-                "-nographic", "-kernel", str(vmlinuz), "-initrd", str(initrd),
-                "-append", "console=ttyS0 rdinit=/init panic=-1",
-            ], timeout=180)
-        else:
-            raise
+        out = ""
+    if "OUTER_OS_BOOTED" not in out and has_kvm:
+        _, out = run_pty([
+            "qemu-system-x86_64", "-M", "q35", "-accel", "tcg", "-smp", "2", "-m", "512M",
+            "-nographic", "-kernel", str(vmlinuz), "-initrd", str(initrd),
+            "-append", "console=ttyS0 rdinit=/init panic=-1",
+        ], timeout=180)
 
     assert "OUTER_OS_BOOTED arch=x86_64" in out
     assert "SBI_PROBE_PASS" in out

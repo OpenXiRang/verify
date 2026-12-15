@@ -133,16 +133,34 @@ def compile_languages(bin_dir: pathlib.Path, work: pathlib.Path) -> tuple[bool, 
     rustc = shutil.which("rustc") or str(pathlib.Path.home() / ".cargo/bin/rustc")
     if pathlib.Path(rustc).exists():
         targets = subprocess.run([rustc, "--print", "target-list"], capture_output=True, text=True).stdout
+        (src_dir / "lang_rust.rs").write_text(RUST_SRC, encoding="utf-8")
+        out_rust = bin_dir / "lang_rust"
+        rust_cmds = []
+        if "riscv64gc-unknown-linux-musl" in targets:
+            rust_cmds.append([
+                rustc, "--target", "riscv64gc-unknown-linux-musl",
+                "-C", "target-feature=+crt-static",
+                "-O", str(src_dir / "lang_rust.rs"), "-o", str(out_rust),
+            ])
         if "riscv64gc-unknown-linux-gnu" in targets:
-            (src_dir / "lang_rust.rs").write_text(RUST_SRC, encoding="utf-8")
-            res = subprocess.run([
+            rust_cmds.append([
                 rustc, "--target", "riscv64gc-unknown-linux-gnu",
                 "-C", "linker=riscv64-linux-gnu-gcc",
+                "-C", "target-feature=+crt-static",
                 "-C", "link-arg=-static",
-                "-O", str(src_dir / "lang_rust.rs"), "-o", str(bin_dir / "lang_rust"),
-            ], capture_output=True, text=True)
-            if res.returncode == 0:
+                "-O", str(src_dir / "lang_rust.rs"), "-o", str(out_rust),
+            ])
+        readelf = shutil.which("riscv64-linux-gnu-readelf") or shutil.which("readelf")
+        for cmd in rust_cmds:
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode == 0 and out_rust.exists():
+                if readelf:
+                    re_out = subprocess.run([readelf, "-l", str(out_rust)], capture_output=True, text=True).stdout
+                    if "INTERP" in re_out:
+                        out_rust.unlink(missing_ok=True)
+                        continue
                 has_rust = True
+                break
     return has_cpp, has_rust
 
 
