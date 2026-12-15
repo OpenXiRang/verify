@@ -10,21 +10,39 @@ import time
 import urllib.request
 
 
-def download(url: str, dest: pathlib.Path, timeout: int = 120) -> pathlib.Path:
+def download(url: str, dest: pathlib.Path, timeout: int = 60) -> pathlib.Path:
     if dest.exists() and dest.stat().st_size > 0:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     print(f"Downloading {url} -> {dest}", flush=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "OpenXiRang-Verify/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
-        while True:
-            blk = resp.read(65536)
-            if not blk:
-                break
-            out.write(blk)
-    tmp.replace(dest)
-    return dest
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "OpenXiRang-Verify/1.0"})
+            downloaded = 0
+            last_log = time.monotonic()
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
+                while True:
+                    blk = resp.read(65536)
+                    if not blk:
+                        break
+                    out.write(blk)
+                    downloaded += len(blk)
+                    now = time.monotonic()
+                    if now - last_log >= 15.0:
+                        print(f"  ... {downloaded / (1024 * 1024):.1f} MiB downloaded", flush=True)
+                        last_log = now
+            tmp.replace(dest)
+            return dest
+        except Exception as exc:
+            last_err = exc
+            if tmp.exists():
+                tmp.unlink()
+            if attempt < 3:
+                print(f"Download attempt {attempt} failed ({exc}), retrying...", flush=True)
+                time.sleep(2)
+    raise RuntimeError(f"Failed to download {url}: {last_err}")
 
 
 def _terminate_pg(proc: subprocess.Popen) -> None:
