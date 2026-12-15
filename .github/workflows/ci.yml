@@ -170,7 +170,7 @@ jobs:
           path: ~/tools/bsc
           key: bsc-2026.07.1-${{ runner.os }}
       - name: Install BSC if not cached
-        if: steps.bsc-cache.outputs.cache-hit != 'true'
+        if: steps.bsc-cache-smu.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p ~/tools/bsc
@@ -227,7 +227,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends curl xz-utils gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf device-tree-compiler python3-yaml rustc
+          sudo apt-get install -y --no-install-recommends curl xz-utils gcc g++ gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf device-tree-compiler python3-yaml rustc
       - name: Cache Zig 0.14.0
         id: zig-cache
         uses: actions/cache@v6
