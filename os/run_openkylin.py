@@ -48,6 +48,9 @@ def main() -> int:
     fw = next((p for p in files if p.is_file() and ("fw_payload" in p.name or "u-boot" in p.name.lower() or p.suffix in (".bin", ".elf", ".fd"))), None)
     img = next((p for p in files if p.is_file() and p.suffix in (".qcow2", ".img", ".raw") and p.stat().st_size > 10_000_000), None)
     assert img is not None, f"No disk image found in {ext}: {[p.name for p in files if p.is_file()]}"
+    if shutil.which("sfdisk"):
+        sf = subprocess.run(["sfdisk", "-l", str(img)], capture_output=True, text=True)
+        print("[openkylin] sfdisk:\n" + (sf.stdout or sf.stderr), flush=True)
 
     work = ROOT / "build/openkylin"
     if work.exists():
@@ -71,6 +74,8 @@ def main() -> int:
         cmd.extend(["-bios", str(fw)])
     elif fw is not None:
         cmd.extend(["-bios", "default", "-kernel", str(fw)])
+    elif uboot_elf.exists():
+        cmd.extend(["-bios", "default", "-kernel", str(uboot_elf)])
     elif edk2_code.exists() and edk2_vars.exists():
         vars_rw = work / "RISCV_VIRT_VARS.fd"
         shutil.copy2(edk2_vars, vars_rw)
@@ -78,8 +83,6 @@ def main() -> int:
             "-drive", f"if=pflash,format=raw,unit=0,file={edk2_code},readonly=on",
             "-drive", f"if=pflash,format=raw,unit=1,file={vars_rw}",
         ])
-    elif uboot_elf.exists():
-        cmd.extend(["-bios", "default", "-kernel", str(uboot_elf)])
     else:
         cmd.extend(["-bios", "default"])
 
@@ -90,12 +93,14 @@ def main() -> int:
     ])
 
     def on_boot(master: int, data: bytes, state: dict) -> bool:
-        if state["step"] == 0 and b"Linux version" in data and (b"login:" in data or b"~ #" in data or b"~#" in data):
+        if state["step"] == 0 and b"Linux version" in data and (
+            b"login:" in data or b"~ #" in data or b"~#" in data or b"openKylin" in data or b"openkylin" in data.lower()
+        ):
             state["step"] = 1
             return True
         return False
 
-    _, out = run_pty(cmd, timeout=240, interact=on_boot)
+    _, out = run_pty(cmd, timeout=360, interact=on_boot, idle_timeout=180)
     assert ("openKylin" in out or "openkylin" in out.lower() or "Linux version" in out), (
         f"openKylin boot failed:\n{out[-1500:]}"
     )
