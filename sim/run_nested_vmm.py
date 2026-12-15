@@ -125,7 +125,7 @@ echo "NESTED_VMM_OS_ON_OS_PASS"
     initrd.write_bytes(cpio_proc.stdout)
 
     has_kvm = pathlib.Path("/dev/kvm").exists() and os.access("/dev/kvm", os.R_OK | os.W_OK)
-    kvm_args = ["-enable-kvm", "-cpu", "host"] if has_kvm else ["-accel", "tcg"]
+    kvm_args = ["-enable-kvm", "-cpu", "host"] if has_kvm else ["-accel", "tcg", "-cpu", "max"]
     try:
         _, out = run_pty([
             "qemu-system-x86_64", "-M", "q35", *kvm_args, "-smp", "2", "-m", "512M",
@@ -136,7 +136,7 @@ echo "NESTED_VMM_OS_ON_OS_PASS"
         out = ""
     if "OUTER_OS_BOOTED" not in out and has_kvm:
         _, out = run_pty([
-            "qemu-system-x86_64", "-M", "q35", "-accel", "tcg", "-smp", "2", "-m", "512M",
+            "qemu-system-x86_64", "-M", "q35", "-accel", "tcg", "-cpu", "max", "-smp", "2", "-m", "512M",
             "-nographic", "-kernel", str(vmlinuz), "-initrd", str(initrd),
             "-append", "console=ttyS0 rdinit=/init panic=-1",
         ], timeout=360)

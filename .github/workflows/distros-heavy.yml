@@ -65,7 +65,7 @@ jobs:
               sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils
               ;;
             openruyi)
-              sudo apt-get install -y --no-install-recommends qemu-system-riscv cpio gh
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv cpio
               ;;
             qemu11)
               sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config libglib2.0-dev libfdt-dev libpixman-1-dev zlib1g-dev gcc-riscv64-linux-gnu python3-venv
