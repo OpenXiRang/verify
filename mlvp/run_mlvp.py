@@ -99,6 +99,7 @@ async def test_alu_all_ops(tmp_path):
                 dut.b.Set(b)
                 await ClockCycles(dut.clk, 1)
                 dut.valid_in.Set(0)
+                await ClockCycles(dut.clk, 1)
                 assert dut.valid_out.U() == 1
                 assert dut.y.U() == alu_ref(op, a, b)
                 cov.sample({"op": op})

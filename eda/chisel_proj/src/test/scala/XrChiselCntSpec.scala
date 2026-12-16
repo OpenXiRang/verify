@@ -1,5 +1,6 @@
 package openxirang
 
+import chisel3._
 import chiseltest._
 import chiseltest.formal._
 import org.scalatest.flatspec.AnyFlatSpec
