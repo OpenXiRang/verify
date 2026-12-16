@@ -68,6 +68,10 @@ SUITES: dict[str, list[str]] = {
     "gui_toolkits": [sys.executable, str(ROOT / "gui/run_toolkits.py")],
     "gui_webkit": [sys.executable, str(ROOT / "gui/run_webkit.py")],
     "openharmony_std": [sys.executable, str(ROOT / "os/run_openharmony_std.py")],
+    "android": [sys.executable, str(ROOT / "os/run_android.py")],
+    "reactos_nt": [sys.executable, str(ROOT / "os/run_reactos.py")],
+    "windows_native": [sys.executable, str(ROOT / "os/run_windows_native.py")],
+    "macos_native": [sys.executable, str(ROOT / "os/run_macos_native.py")],
 }
 
 PRESETS: dict[str, list[str]] = {
@@ -121,6 +125,9 @@ PRESETS: dict[str, list[str]] = {
     ],
     "gui_tui": [
         "tui_pyte", "gui_x11_wayland", "gui_toolkits", "gui_webkit",
+    ],
+    "win_mac_android": [
+        "android", "reactos_nt", "windows_native", "macos_native",
     ],
     "fast": [
         "vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx",

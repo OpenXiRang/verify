@@ -1,0 +1,83 @@
+name: win-mac-android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "19 5 1,16 * *"
+
+jobs:
+  android-kvm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable KVM permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 666 /dev/kvm 2>/dev/null || true
+      - name: Cache Android 15 SDK
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/xr-os/android-sdk
+          key: xr-android35-sdk-v1-${{ runner.os }}
+      - name: Install Android emulator dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jre-headless unzip curl gcc python3-pil libpulse0 libnss3 libgl1 libxcomposite1 libxcursor1 libxi6 libxtst6 libasound2t64
+      - name: Run Android 15 KVM verification
+        run: python3 run_all.py --profiles android
+
+  reactos-nt-qemu:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache ReactOS 0.4.15 LiveCD
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/xr-os/reactos-0.4.15
+          key: xr-reactos-0415-v1-${{ runner.os }}
+      - name: Install QEMU dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 unzip curl
+          sudo chmod 666 /dev/kvm 2>/dev/null || true
+      - name: Run ReactOS NT QEMU verification
+        run: python3 run_all.py --profiles reactos_nt
+
+  windows-2025-x64:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Run Windows 2025 x64 native verification
+        run: python run_all.py --profiles windows_native
+
+  windows-11-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Run Windows 11 ARM64 native verification
+        run: python run_all.py --profiles windows_native
+
+  macos-26-arm64:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run macOS 26 Apple Silicon native verification
+        run: python3 run_all.py --profiles macos_native

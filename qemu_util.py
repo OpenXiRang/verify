@@ -1,11 +1,15 @@
 """Shared QEMU / subprocess runner with liveness heartbeat and deadlock detection."""
 import os
 import pathlib
-import pty
+try:
+    import pty
+except ImportError:
+    pty = None  # type: ignore[assignment]
 import selectors
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -48,16 +52,22 @@ def download(url: str, dest: pathlib.Path, timeout: int = 60) -> pathlib.Path:
 def _terminate_pg(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-    except OSError:
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except OSError:
+            proc.terminate()
+    else:
         proc.terminate()
     try:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except OSError:
+        if hasattr(os, "killpg"):
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except OSError:
+                proc.kill()
+        else:
             proc.kill()
         proc.wait(timeout=5)
 
@@ -75,6 +85,8 @@ def run_pty(
     catching deadlocks when output stalls for `idle_timeout` seconds.
     """
     eff_idle = idle_timeout if idle_timeout is not None else min(max(timeout // 2, 90), 240)
+    if pty is None:
+        raise RuntimeError("run_pty requires POSIX pty")
     master, slave = pty.openpty()
     proc = subprocess.Popen(
         cmd, stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
@@ -135,6 +147,54 @@ def run_with_heartbeat(
 ) -> int:
     """Execute a subprocess with live output streaming, heartbeat logs, and deadlock watchdog."""
     tag = label or (cmd[0] if cmd else "cmd")
+    if sys.platform == "win32":
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        assert proc.stdout is not None
+        t0 = time.monotonic()
+        state = {"last_io": t0, "eof": False}
+
+        def _reader() -> None:
+            try:
+                while True:
+                    data = proc.stdout.read(4096)
+                    if not data:
+                        break
+                    state["last_io"] = time.monotonic()
+                    sys.stdout.buffer.write(data)
+                    sys.stdout.flush()
+            finally:
+                state["eof"] = True
+
+        rt = threading.Thread(target=_reader, daemon=True)
+        rt.start()
+        last_hb = t0
+        try:
+            while not state["eof"]:
+                now = time.monotonic()
+                if now - t0 >= max_timeout:
+                    print(f"[WATCHDOG] MAX_TIMEOUT ({max_timeout}s) exceeded in {tag}", flush=True)
+                    _terminate_pg(proc)
+                    return 124
+                if now - state["last_io"] >= idle_timeout:
+                    print(f"[WATCHDOG] DEADLOCK/STALL: zero output for {idle_timeout}s in {tag}", flush=True)
+                    _terminate_pg(proc)
+                    return 125
+                if now - last_hb >= heartbeat_sec:
+                    print(f"[HEARTBEAT] {tag}: alive elapsed={now - t0:.0f}s idle={now - state['last_io']:.0f}s", flush=True)
+                    last_hb = now
+                time.sleep(0.25)
+            return proc.wait(timeout=10)
+        finally:
+            proc.stdout.close()
+            _terminate_pg(proc)
+
     proc = subprocess.Popen(
         cmd,
         cwd=str(cwd) if cwd else None,
