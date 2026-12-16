@@ -20,11 +20,19 @@ class XrSpinalCntSpec extends AnyFunSuite {
 
   test("SpinalHDL formal BMC with SymbiYosys") {
     FormalConfig
+      .withConfig(
+        SpinalConfig(defaultConfigForClockDomains = ClockDomainConfig(resetKind = SYNC)).includeFormal
+      )
       .withBMC(12)
+      .withEngies(Seq(SmtBmc(solver = SmtBmcSolver.Z3)))
+      .withDebug
       .doVerify(new Component {
         val dut = FormalDut(new XrSpinalCnt)
-        assumeInitial(clockDomain.isResetActive)
+        assumeInitial(ClockDomain.current.isResetActive)
         anyseq(dut.io.en)
+        when(pastValidAfterReset) {
+          assert(dut.io.cnt <= 9)
+        }
       })
   }
 }

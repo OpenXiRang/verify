@@ -33,7 +33,13 @@ def main() -> int:
     if pathlib.Path("/usr/bin/verilator").exists():
         env["PATH"] = "/usr/bin:" + env.get("PATH", "")
     run(["sbt", "-batch", "scalafmtCheckAll", "mimaReportBinaryIssues", "test"], ROOT / "chisel_proj", env=env)
-    run(["sbt", "-batch", "scalafmtCheckAll", "test"], ROOT / "spinal_proj", env=env)
+    try:
+        run(["sbt", "-batch", "scalafmtCheckAll", "test"], ROOT / "spinal_proj", env=env)
+    except AssertionError:
+        for lf in (ROOT / "spinal_proj/simWorkspace").rglob("logfile.txt"):
+            print(f"=== {lf} ===")
+            print(lf.read_text(encoding="utf-8", errors="replace"))
+        raise
     print("chisel_spinal: ALL PASSED")
     return 0
 
