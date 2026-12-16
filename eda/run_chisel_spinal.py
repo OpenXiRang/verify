@@ -9,9 +9,9 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent
 
 
-def run(cmd, cwd):
+def run(cmd, cwd, env=None):
     print(f"$ {' '.join(cmd)} (cwd={cwd.name})")
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
     if r.stdout:
         print(r.stdout.rstrip())
     if r.stderr:
@@ -29,8 +29,11 @@ def main() -> int:
             print(f"chisel_spinal: '{tool}' not installed locally; skipping local run (CI will run full suite)")
             return 0
 
-    run(["sbt", "-batch", "scalafmtCheckAll", "mimaReportBinaryIssues", "test"], ROOT / "chisel_proj")
-    run(["sbt", "-batch", "scalafmtCheckAll", "test"], ROOT / "spinal_proj")
+    env = os.environ.copy()
+    if pathlib.Path("/usr/bin/verilator").exists():
+        env["PATH"] = "/usr/bin:" + env.get("PATH", "")
+    run(["sbt", "-batch", "scalafmtCheckAll", "mimaReportBinaryIssues", "test"], ROOT / "chisel_proj", env=env)
+    run(["sbt", "-batch", "scalafmtCheckAll", "test"], ROOT / "spinal_proj", env=env)
     print("chisel_spinal: ALL PASSED")
     return 0
 

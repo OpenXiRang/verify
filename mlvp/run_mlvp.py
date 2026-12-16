@@ -177,6 +177,8 @@ def main() -> int:
             work,
         )
         assert junit_path.exists(), "MLVP pytest did not produce JUnit XML"
+        if in_ci:
+            shutil.copy2(junit_path, pathlib.Path.cwd() / "mlvp_junit.xml")
         root = ET.parse(junit_path).getroot()
         for ts in root.iter("testsuite"):
             assert int(ts.attrib.get("failures", "0")) == 0
