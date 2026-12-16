@@ -10,16 +10,32 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from qemu_util import run_pty
 
+# Pin latest stable release; master HEAD broke rv-virt:nsh64 <setjmp.h> include resolution.
+NUTTX_TAG = "nuttx-13.1.1"
+
+
+def ensure_repo(repo_url: str, dst: pathlib.Path) -> None:
+    if (dst / ".git").exists():
+        cur = subprocess.run(
+            ["git", "-C", str(dst), "describe", "--tags", "--exact-match", "HEAD"],
+            capture_output=True, text=True,
+        ).stdout.strip()
+        if cur == NUTTX_TAG:
+            return
+        shutil.rmtree(dst)
+    subprocess.run(
+        ["git", "clone", "--depth=1", "--branch", NUTTX_TAG, repo_url, str(dst)],
+        check=True,
+    )
+
 
 def main() -> int:
     cache = pathlib.Path("/tmp/os-cache/nuttx")
     nuttx = cache / "nuttx"
     apps = cache / "apps"
     cache.mkdir(parents=True, exist_ok=True)
-    if not (nuttx / ".git").exists():
-        subprocess.run(["git", "clone", "--depth=1", "https://github.com/apache/nuttx.git", str(nuttx)], check=True)
-    if not (apps / ".git").exists():
-        subprocess.run(["git", "clone", "--depth=1", "https://github.com/apache/nuttx-apps.git", str(apps)], check=True)
+    ensure_repo("https://github.com/apache/nuttx.git", nuttx)
+    ensure_repo("https://github.com/apache/nuttx-apps.git", apps)
 
     # Ensure kconfig-conf (or kconfiglib) and genromfs are available
     env = os.environ.copy()
