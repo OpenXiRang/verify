@@ -747,7 +747,7 @@ static void handle_client(sock_t c) {
         req[total] = 0;
         const char *hdr_end = strstr(req, "\r\n\r\n");
         if (hdr_end) {
-            uint64_t cl = parse_json_uint(req, "Content-Length:", 0);
+            uint64_t cl = strstr(req, "Content-Length:") ? parse_json_uint(req, "Content-Length:", 0) : parse_json_uint(req, "content-length:", 0);
             int hdr_bytes = (int)((hdr_end + 4) - req);
             if (total >= hdr_bytes + (int)cl) break;
         }

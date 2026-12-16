@@ -107,6 +107,7 @@ def build_freertos_elf(work: pathlib.Path, main_c: str, out_name: str) -> pathli
         str(cache / "tasks.c"),
         str(cache / "queue.c"),
         str(cache / "list.c"),
+        str(cache / "timers.c"),
         str(cache / "portable/MemMang/heap_4.c"),
         str(port / "port.c"),
         str(port / "portASM.S"),
