@@ -72,6 +72,7 @@ def ensure_sdk() -> tuple[pathlib.Path, str]:
         tmp_ext = SDK_ROOT / "cmdline-tools/_extract"
         if tmp_ext.exists():
             shutil.rmtree(tmp_ext)
+        tmp_ext.mkdir(parents=True, exist_ok=True)
         print(f"[android] Downloading Android cmdline-tools from {CMDLINETOOLS_URL}...", flush=True)
         subprocess.run(["curl", "-fSL", "--retry", "3", "--connect-timeout", "20", "-o", str(tmp_zip), CMDLINETOOLS_URL], check=True)
         subprocess.run(["unzip", "-q", "-o", str(tmp_zip), "-d", str(tmp_ext)], check=True)

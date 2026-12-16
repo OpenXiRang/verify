@@ -148,7 +148,7 @@ int main(int argc, const char *argv[]) {
         /* Offscreen CoreGraphics + AppKit NSColor pixel rendering */
         int w = 200, h = 160;
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        uint8_t *buf = calloc((size_t)(w * h * 4), 1);
+        uint8_t *buf = (uint8_t *)calloc((size_t)(w * h * 4), 1);
         CGContextRef cg = CGBitmapContextCreate(buf, w, h, 8, w * 4, cs,
             (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
         [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:cg flipped:NO]];
