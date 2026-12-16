@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MLVP verification suite: XS-MLVP/picker + pytoffee + toffee-test + funcov + UCAgent."""
+"""MLVP verification suite: XS-MLVP/picker v3.1.1 + uc-toffee 2.5.0 + funcov + UCAgent."""
 import os
 import pathlib
 import shutil
@@ -35,14 +35,17 @@ ALU_V = """module xr_alu_dut (
 endmodule
 """
 
-TEST_ALU_PY = """import toffee
-import toffee.funcov as fc
-import toffee_test
+TEST_ALU_PY = """import pytest
 from picker_out_alu import DUTxr_alu_dut
-
-
-class AluBundle(toffee.Bundle):
-    rst_n, valid_in, op, a, b, valid_out, y = toffee.Signals(7)
+from toffee import (
+    Bin,
+    ClockCycles,
+    CoverGroupDef,
+    CoverPointDef,
+    CoverageDatabase,
+    Execution,
+    XCommClockBackend,
+)
 
 
 def alu_ref(op: int, a: int, b: int) -> int:
@@ -55,66 +58,57 @@ def alu_ref(op: int, a: int, b: int) -> int:
     return (a ^ b) & 0xFFFFFFFF
 
 
-class AluAgent(toffee.Agent):
-    def __init__(self, bundle: AluBundle):
-        super().__init__(bundle)
+@pytest.mark.asyncio
+async def test_alu_all_ops(tmp_path):
+    definition = CoverGroupDef(
+        "alu_ops",
+        (
+            CoverPointDef(
+                "op",
+                {
+                    "ADD": Bin.values(0),
+                    "SUB": Bin.values(1),
+                    "AND": Bin.values(2),
+                    "XOR": Bin.values(3),
+                },
+            ),
+        ),
+    )
+    cov = definition.instantiate("xr_alu")
+    dut = DUTxr_alu_dut()
+    dut.InitClock("clk")
+    backend = XCommClockBackend(dut)
+    try:
+        async with Execution(backend):
+            dut.rst_n.Set(0)
+            dut.valid_in.Set(0)
+            await ClockCycles(dut.clk, 2)
+            dut.rst_n.Set(1)
+            await ClockCycles(dut.clk, 1)
 
-    @toffee.driver_method()
-    async def exec_op(self, op: int, a: int, b: int):
-        self.bundle.valid_in.value = 1
-        self.bundle.op.value = op
-        self.bundle.a.value = a
-        self.bundle.b.value = b
-        await self.bundle.step()
-        self.bundle.valid_in.value = 0
-        await self.bundle.step()
-        return int(self.bundle.valid_out.value), int(self.bundle.y.value)
+            vectors = [
+                (0, 0x12345678, 0x00000001),
+                (1, 0x80000000, 0x00000001),
+                (2, 0xF0F0F0F0, 0x0FF00FF0),
+                (3, 0xAAAAAAAA, 0x55555555),
+            ]
+            for op, a, b in vectors:
+                dut.valid_in.Set(1)
+                dut.op.Set(op)
+                dut.a.Set(a)
+                dut.b.Set(b)
+                await ClockCycles(dut.clk, 1)
+                dut.valid_in.Set(0)
+                assert dut.valid_out.U() == 1
+                assert dut.y.U() == alu_ref(op, a, b)
+                cov.sample({"op": op})
 
-
-class AluEnv(toffee.Env):
-    def __init__(self, dut):
-        super().__init__()
-        self.bundle = AluBundle.from_prefix("").bind(dut)
-        self.agent = AluAgent(self.bundle)
-
-
-def alu_cover_group(dut):
-    cov = fc.CovGroup("alu_ops")
-    for op_id, name in [(0, "ADD"), (1, "SUB"), (2, "AND"), (3, "XOR")]:
-        cov.add_cover_point(
-            dut.op,
-            {name: fc.Eq(op_id)},
-            name=f"op_{name}",
-        )
-    return cov
-
-
-@toffee_test.fixture
-async def alu_env(toffee_request: toffee_test.ToffeeRequest):
-    dut = toffee_request.create_dut(DUTxr_alu_dut, "clk")
-    toffee_request.add_cov_groups(alu_cover_group(dut))
-    toffee.start_clock(dut)
-    env = AluEnv(dut)
-    env.bundle.rst_n.value = 0
-    env.bundle.valid_in.value = 0
-    await env.bundle.step(2)
-    env.bundle.rst_n.value = 1
-    await env.bundle.step()
-    return env
-
-
-@toffee_test.testcase
-async def test_alu_all_ops(alu_env: AluEnv):
-    vectors = [
-        (0, 0x12345678, 0x00000001),
-        (1, 0x80000000, 0x00000001),
-        (2, 0xF0F0F0F0, 0x0FF00FF0),
-        (3, 0xAAAAAAAA, 0x55555555),
-    ]
-    for op, a, b in vectors:
-        v_out, y = await alu_env.agent.exec_op(op, a, b)
-        assert v_out == 1
-        assert y == alu_ref(op, a, b)
+        cov.assert_coverage(100)
+        report = tmp_path / "functional.json"
+        CoverageDatabase([cov]).write_json(report)
+        assert report.exists() and report.stat().st_size > 0
+    finally:
+        dut.Finish()
 """
 
 
@@ -176,7 +170,6 @@ def main() -> int:
                 "-m",
                 "pytest",
                 "-q",
-                "--toffee-report",
                 f"--junitxml={junit_path}",
                 "test_alu.py",
             ],

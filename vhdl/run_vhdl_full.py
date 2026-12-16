@@ -23,7 +23,7 @@ end entity xr_vhdl_cnt;
 
 architecture rtl of xr_vhdl_cnt is
 
-  signal r_cnt : unsigned(3 downto 0) := (others => '0');
+  signal r_cnt : unsigned(3 downto 0);
 
 begin
 
@@ -45,6 +45,7 @@ begin
   end process p_cnt;
 
   -- psl default clock is rising_edge(clk);
+  -- psl restrict {rst_n = '0'; true[*]};
   -- psl assert always (r_cnt <= to_unsigned(9, 4));
   -- psl cover {r_cnt = to_unsigned(9, 4)};
 

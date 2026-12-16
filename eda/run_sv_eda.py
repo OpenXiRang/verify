@@ -228,8 +228,8 @@ def main() -> int:
                 raise
             pyslang = None
         if pyslang is not None:
-            tree = pyslang.SyntaxTree.fromFile(str(sv_good))
-            comp = pyslang.Compilation()
+            tree = pyslang.syntax.SyntaxTree.fromFile(str(sv_good))
+            comp = pyslang.ast.Compilation()
             comp.addSyntaxTree(tree)
             diags = [d for d in comp.getAllDiagnostics() if d.isError()]
             assert not diags, f"pyslang errors: {diags}"
