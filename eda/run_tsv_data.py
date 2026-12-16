@@ -141,7 +141,7 @@ def main() -> int:
         if precis_bin or in_ci:
             if not precis_bin:
                 raise RuntimeError("precis CLI not found in PATH")
-            run([precis_bin, "--help"], work)
+            run([precis_bin, "help"], work)
 
     print("tsv_data: ALL PASSED")
     return 0

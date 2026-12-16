@@ -1,4 +1,4 @@
-ThisBuild / scalaVersion := "2.13.15"
+ThisBuild / scalaVersion := "2.13.12"
 ThisBuild / organization := "org.openxirang"
 ThisBuild / version := "0.1.0"
 

@@ -46,10 +46,10 @@ begin
 
   end process p_cnt;
 
-  -- psl default clock is rising_edge(clk);
-  -- psl restrict {rst_n = '0'; true[*]};
-  -- psl assert always (r_cnt <= to_unsigned(9, 4));
-  -- psl cover {r_cnt = to_unsigned(9, 4)};
+-- psl default clock is rising_edge(clk);
+-- psl restrict {rst_n = '0'; true[*]};
+-- psl assert always (r_cnt <= to_unsigned(9, 4));
+-- psl cover {r_cnt = to_unsigned(9, 4)};
 
 end architecture rtl;
 """

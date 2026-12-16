@@ -147,7 +147,7 @@ def main() -> int:
                 "--sname",
                 "xr_alu_dut",
                 "--tname",
-                "DUTxr_alu_dut",
+                "xr_alu_dut",
                 "--lang",
                 "python",
                 "--sim",
