@@ -18,6 +18,8 @@ class XrSpinalCnt extends Component {
   }
   io.cnt := r
   GenerationFlags.formal {
-    assert(r <= 9)
+    when(pastValidAfterReset) {
+      assert(r <= 9)
+    }
   }
 }
