@@ -19,10 +19,11 @@ class XrSpinalCntSpec extends AnyFunSuite {
   }
 
   test("SpinalHDL formal BMC with SymbiYosys") {
+    val cfg = SpinalConfig(
+      defaultConfigForClockDomains = ClockDomainConfig(resetKind = SYNC)
+    ).includeFormal
     FormalConfig
-      .withConfig(
-        SpinalConfig(defaultConfigForClockDomains = ClockDomainConfig(resetKind = SYNC)).includeFormal
-      )
+      .withConfig(cfg)
       .withBMC(12)
       .withEngies(Seq(SmtBmc(solver = SmtBmcSolver.Z3)))
       .withDebug
