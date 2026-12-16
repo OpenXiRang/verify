@@ -31,8 +31,8 @@ class XrSpinalCntSpec extends AnyFunSuite {
         val dut = FormalDut(new XrSpinalCnt)
         assumeInitial(ClockDomain.current.isResetActive)
         anyseq(dut.io.en)
-        when(pastValidAfterReset) {
-          assert(dut.io.cnt <= 9)
+        when(pastValidAfterReset()) {
+          spinal.core.assert(dut.io.cnt <= 9)
         }
       })
   }
