@@ -1,0 +1,77 @@
+name: eda-mlvp-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  sv-eda:
+    uses: OpenXiRang/.github/.github/workflows/eda-sim.yml@main
+    with:
+      verilator: true
+      iverilog: true
+      verible: true
+      slang: true
+      ebmc: true
+      cocotb: true
+      coverage: true
+      oss_cad: true
+      test_cmd: python3 eda/run_sv_eda.py
+
+  formal-sby:
+    uses: OpenXiRang/.github/.github/workflows/formal-bmc.yml@main
+    with:
+      ebmc: true
+      slang: true
+      cmd: python3 eda/run_sv_eda.py --formal-only
+
+  yosys-sta:
+    uses: OpenXiRang/.github/.github/workflows/eda-sim.yml@main
+    with:
+      yosys_sta: true
+      test_cmd: python3 eda/run_yosys_sta.py
+
+  mlvp:
+    uses: OpenXiRang/.github/.github/workflows/mlvp-verify.yml@main
+    with:
+      funcov: true
+      ucagent: true
+      junit_xml: mlvp_junit.xml
+      cmd: python3 mlvp/run_mlvp.py
+
+  vhdl-full:
+    uses: OpenXiRang/.github/.github/workflows/eda-sim.yml@main
+    with:
+      ghdl: true
+      nvc: true
+      vsg: true
+      vunit: true
+      cocotb: true
+      oss_cad: true
+      test_cmd: python3 vhdl/run_vhdl_full.py
+
+  bluespec-xsim:
+    uses: OpenXiRang/.github/.github/workflows/eda-sim.yml@main
+    with:
+      bluesim: true
+      verilator: true
+      yosys: true
+      test_cmd: python3 eda/run_bluespec_xsim.py
+
+  chisel-spinal:
+    uses: OpenXiRang/.github/.github/workflows/eda-sim.yml@main
+    with:
+      chisel: true
+      spinalhdl: true
+      verilator: true
+      oss_cad: true
+      test_cmd: python3 eda/run_chisel_spinal.py
+
+  tsv-data:
+    uses: OpenXiRang/.github/.github/workflows/eda-sim.yml@main
+    with:
+      tsv_lint: true
+      test_cmd: python3 eda/run_tsv_data.py

@@ -11,6 +11,13 @@ from qemu_util import run_with_heartbeat
 
 SUITES: dict[str, list[str]] = {
     "vhdl": [sys.executable, str(ROOT / "vhdl/run_vhdl.py")],
+    "vhdl_full": [sys.executable, str(ROOT / "vhdl/run_vhdl_full.py")],
+    "sv_eda": [sys.executable, str(ROOT / "eda/run_sv_eda.py")],
+    "yosys_sta": [sys.executable, str(ROOT / "eda/run_yosys_sta.py")],
+    "mlvp": [sys.executable, str(ROOT / "mlvp/run_mlvp.py")],
+    "bluespec_xsim": [sys.executable, str(ROOT / "eda/run_bluespec_xsim.py")],
+    "chisel_spinal": [sys.executable, str(ROOT / "eda/run_chisel_spinal.py")],
+    "tsv_data": [sys.executable, str(ROOT / "eda/run_tsv_data.py")],
     "opensbi": [sys.executable, str(ROOT / "sbi/run_opensbi.py")],
     "rustsbi": [sys.executable, str(ROOT / "sbi/run_rustsbi.py")],
     "kusbi": [sys.executable, str(ROOT / "sbi/run_kusbi.py")],
