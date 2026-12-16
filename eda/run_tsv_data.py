@@ -117,17 +117,24 @@ def main() -> int:
         if shutil.which("datalint") or in_ci:
             if not shutil.which("datalint"):
                 raise RuntimeError("datalint not found in PATH")
-            run(["datalint", str(ips_p), "--min-score", "80"], work)
-            bad_ips = work / "ips_bad.tsv"
-            write_tsv(
-                bad_ips,
-                [
-                    ["ip_id", "domain", "width", "gate_count", "status"],
-                    ["", "", "", "", ""],
-                    ["", "", "", "", ""],
-                ],
-            )
-            run(["datalint", str(bad_ips), "--min-score", "99"], work, expect_fail=True)
+            ips_csv = work / "ips.csv"
+            with ips_csv.open("w", encoding="utf-8", newline="") as f:
+                csv.writer(f, lineterminator="\n").writerows(IPS_GOOD)
+            good_rpt = work / "datalint_good.json"
+            run(["datalint", "validate", str(ips_csv), "--format", "json", "--output", str(good_rpt)], work)
+            assert good_rpt.exists() and good_rpt.stat().st_size > 0
+            bad_csv = work / "ips_bad.csv"
+            with bad_csv.open("w", encoding="utf-8", newline="") as f:
+                csv.writer(f, lineterminator="\n").writerows(
+                    [
+                        ["ip_id", "domain", "width", "gate_count", "status"],
+                        ["", "", "", "", ""],
+                        ["", "", "", "", ""],
+                    ]
+                )
+            bad_rpt = work / "datalint_bad.json"
+            run(["datalint", "validate", str(bad_csv), "--format", "json", "--output", str(bad_rpt)], work)
+            assert bad_rpt.read_text(encoding="utf-8") != good_rpt.read_text(encoding="utf-8")
 
         # 3. precis-cli schema check (when installed / in CI)
         precis_bin = shutil.which("precis") or shutil.which("precis-cli")

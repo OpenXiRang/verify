@@ -31,6 +31,7 @@ begin
 
   p_cnt : process (clk, rst_n) is
   begin
+
     if (rst_n = '0') then
       r_cnt <= (others => '0');
     elsif rising_edge(clk) then
@@ -42,6 +43,7 @@ begin
         end if;
       end if;
     end if;
+
   end process p_cnt;
 
   -- psl default clock is rising_edge(clk);

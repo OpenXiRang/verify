@@ -25,7 +25,7 @@ module xr_sync_fifo #(
     output logic [2:0]       count
 );
     localparam int AW = 2;
-    logic [WIDTH-1:0] mem [0:DEPTH-1];
+    logic [WIDTH-1:0] mem [DEPTH];
     logic [AW-1:0] wr_ptr, rd_ptr;
 
     assign full  = (count == 3'(DEPTH));
