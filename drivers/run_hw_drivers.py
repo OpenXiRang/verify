@@ -21,10 +21,10 @@ def main() -> int:
     ], check=True)
     rc, out = run_pty([
         "qemu-system-riscv64", "-M", "virt", "-m", "128M", "-nographic",
-        "-bios", "none", "-kernel", str(elf),
+        "-bios", "none", "-device", "virtio-rng-device", "-kernel", str(elf),
     ], timeout=30)
     assert rc == 0, f"QEMU exited with {rc}"
-    for tok in ("DRV_CLINT_PASS", "DRV_PLIC_PASS", "DRV_GRTC_PASS", "DRV_FWCFG_PASS", "DRV_VIRTIO_PASS", "ALL_BARE_DRIVERS_PASS"):
+    for tok in ("DRV_CLINT_PASS", "DRV_PLIC_PASS", "DRV_PLIC_UART_IRQ_PASS", "DRV_GRTC_PASS", "DRV_FWCFG_PASS", "DRV_VIRTIO_PASS", "DRV_VIRTIO_HANDSHAKE_PASS", "ALL_BARE_DRIVERS_PASS"):
         assert tok in out, f"Missing {tok!r}:\n{out}"
     print("[Drivers] ALL_BARE_DRIVERS_PASS", flush=True)
     return 0

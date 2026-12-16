@@ -60,3 +60,28 @@ jobs:
         run: |
           set -euo pipefail
           python3 run_all.py --profiles "${{ matrix.suite }}"
+
+  web-browser-evm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: xr-playwright-cf-v1-${{ runner.os }}
+      - name: Install gcc, Pillow, and Playwright Chromium + Firefox
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc python3-pip python3-pil
+          python3 -m pip install --break-system-packages playwright
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
+            python3 -m playwright install --with-deps chromium firefox
+          else
+            python3 -m playwright install-deps chromium firefox
+          fi
+      - name: Run Chromium + Firefox live EVM HTTP rendering and interaction suite
+        run: python3 run_all.py --profiles web_browser_evm

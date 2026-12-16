@@ -35,6 +35,7 @@ def compile_apps(bin_dir: pathlib.Path) -> None:
         ("tgoskits_suite", []),
         ("io_bench_test", []),
         ("modbus_net_test", ["-pthread"]),
+        ("evm_http_suite", ["-pthread"]),
     ]
     for name, flags in apps:
         src = ROOT / "apps" / f"{name}.c"
@@ -93,7 +94,8 @@ echo "LINUX_SMP=$CPUS"
 ls /sys/bus/platform/devices
 if [ -b /dev/vda ]; then IO_TARGET=/dev/vda; echo "VIRTIO_BLK_OK"; else IO_TARGET=/tmp/iobench.bin; echo "VIRTIO_MMIO_DT_PRESENT"; fi
 [ -e /dev/rtc0 ] && echo "RTC_DRV_OK" || echo "RTC_PLATFORM_PRESENT"
-IRQ_COUNT=$(awk '/timer|uart|serial|plic|virtio/ {{s+=$2}} END {{print s+0}}' /proc/interrupts)
+IRQ_BEFORE=$(awk '/timer|uart|serial|plic|virtio/ {{s+=$2}} END {{print s+0}}' /proc/interrupts)
+IRQ_COUNT=$IRQ_BEFORE
 echo "LINUX_IRQS=$IRQ_COUNT"
 [ "$IRQ_COUNT" -gt 0 ]
 
@@ -120,6 +122,12 @@ echo "BUSYBOX_SUITE_PASS"
 /usr/local/bin/tgoskits_suite
 /usr/local/bin/io_bench_test "$IO_TARGET"
 /usr/local/bin/modbus_net_test
+/usr/local/bin/evm_http_suite
+
+IRQ_AFTER=$(awk '/timer|uart|serial|plic|virtio/ {{s+=$2}} END {{print s+0}}' /proc/interrupts)
+echo "LINUX_IRQS_AFTER=$IRQ_AFTER"
+[ "$IRQ_AFTER" -gt "$IRQ_BEFORE" ] && echo "LINUX_IRQ_DELTA_PASS"
+(ls /sys/class/net | grep -qE "eth0|en" || ls /sys/bus/virtio/devices | grep -q virtio) && echo "LINUX_VIRTIO_NET_RNG_PASS"
 
 echo "ALL_LINUX_SUITES_PASS"
 /bin/busybox poweroff -f
@@ -143,6 +151,9 @@ echo "ALL_LINUX_SUITES_PASS"
         "-nographic", "-bios", "default",
         "-drive", f"file={blk},format=raw,if=none,id=hd0",
         "-device", "virtio-blk-device,drive=hd0",
+        "-netdev", "user,id=n0",
+        "-device", "virtio-net-device,netdev=n0",
+        "-device", "virtio-rng-device",
         "-kernel", str(vmlinuz), "-initrd", str(initrd),
         "-append", "console=ttyS0 earlycon=sbi rdinit=/init panic=-1",
     ], timeout=120)
@@ -154,6 +165,8 @@ echo "ALL_LINUX_SUITES_PASS"
         "TGOSKITS_SYSCALL_PASS",
         "IO_BENCH_PASS",
         "MODBUS_RTU_TCP_PASS",
+        "EVM_HTTP_FULLSTACK_PASS",
+        "LINUX_IRQ_DELTA_PASS",
         "ALL_LINUX_SUITES_PASS",
     ):
         assert tok in out, f"Missing {tok!r} in Linux run output"

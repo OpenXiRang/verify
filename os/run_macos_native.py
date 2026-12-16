@@ -5,7 +5,10 @@ import pathlib
 import platform
 import subprocess
 import sys
+import socket
 import tempfile
+import time
+import urllib.request
 
 DARWIN_SYS_C = r"""#include <dispatch/dispatch.h>
 #include <mach/mach.h>
@@ -49,7 +52,14 @@ int main(int argc, char **argv) {
     close(pfd[0]);
     close(pfd[1]);
     if (nev != 1 || out.ident != (uintptr_t)pfd[0]) return 5;
-    printf("MACOS_KQUEUE_PASS\n");
+    struct kevent tkev;
+    EV_SET(&tkev, 0x5852, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 20, NULL);
+    int kqt = kqueue();
+    if (kqt < 0 || kevent(kqt, &tkev, 1, NULL, 0, NULL) != 0) return 19;
+    struct kevent tout;
+    if (kevent(kqt, NULL, 0, &tout, 1, &ts) != 1 || tout.ident != 0x5852) return 20;
+    close(kqt);
+    printf("MACOS_KQUEUE_PASS\nMACOS_TIMER_IRQ_PASS\n");
 
     /* 2. Grand Central Dispatch */
     __block int sum = 0;
@@ -227,7 +237,7 @@ def main() -> int:
         subprocess.run(["clang", "-O2", "-Wall", str(sys_c), "-o", str(sys_bin)], check=True)
         res = subprocess.run([str(sys_bin)], capture_output=True, text=True, check=True)
         print(res.stdout.strip(), flush=True)
-        for tok in ("MACOS_KQUEUE_PASS", "MACOS_GCD_PASS", "MACOS_MACH_IPC_PASS", "MACOS_POSIX_APFS_PASS"):
+        for tok in ("MACOS_KQUEUE_PASS", "MACOS_TIMER_IRQ_PASS", "MACOS_GCD_PASS", "MACOS_MACH_IPC_PASS", "MACOS_POSIX_APFS_PASS"):
             assert tok in res.stdout, f"Missing {tok} in {res.stdout}"
 
         # 2. Universal Mach-O (arm64 + x86_64)
@@ -257,6 +267,43 @@ def main() -> int:
         print(gres.stdout.strip(), flush=True)
         for tok in ("MACOS_IOKIT_DRIVER_PASS", "MACOS_APPKIT_CG_GUI_PASS", "MACOS_JSC_PASS"):
             assert tok in gres.stdout, f"Missing {tok} in {gres.stdout}"
+
+
+        # 4. IOKit driver tree + native EVM HTTP/1.1 + JSON-RPC live check
+        io_tree = subprocess.check_output(["ioreg", "-l", "-w0", "-d", "2"], text=True)
+        assert "IOPlatformExpertDevice" in io_tree
+        print("[macos_native] MACOS_IOKIT_TREE_PASS", flush=True)
+
+        evm_src = pathlib.Path(__file__).resolve().parent.parent / "apps/evm_http_suite.c"
+        evm_bin = tmp / "evm_http_suite"
+        subprocess.run(["clang", "-O2", "-pthread", str(evm_src), "-o", str(evm_bin)], check=True)
+        evm_res = subprocess.run([str(evm_bin)], capture_output=True, text=True, check=True)
+        for tok in ("KECCAK256_VECTORS_PASS", "EVM_ERC20_DEPLOY_TRANSFER_REVERT_PASS", "HTTP_JSONRPC_EVM_PASS", "EVM_HTTP_FULLSTACK_PASS"):
+            assert tok in evm_res.stdout, evm_res.stdout
+        print("[macos_native] MACOS_EVM_HTTP_PASS", flush=True)
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        srv = subprocess.Popen([str(evm_bin), "--serve", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 8:
+                if "EVM_HTTP_SERVING" in srv.stdout.readline():
+                    break
+            html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode("utf-8")
+            assert "XiRang EVM Contract Engine" in html
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/rpc",
+                data=b'{"jsonrpc":"2.0","id":1,"method":"eth_sendTransaction","params":{"from":"alice","to":"bob","amount":250}}',
+                headers={"Content-Type": "application/json"},
+            )
+            rpc = urllib.request.urlopen(req, timeout=5).read().decode("utf-8")
+            assert '"alice":750' in rpc and '"bob":250' in rpc, rpc
+            print("[macos_native] MACOS_HTTP_EVM_LIVE_PASS", flush=True)
+        finally:
+            srv.terminate()
+            srv.wait(timeout=5)
 
     print("[macos_native] MACOS_NATIVE_ALL_PASS", flush=True)
     return 0

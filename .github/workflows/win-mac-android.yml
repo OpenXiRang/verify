@@ -75,7 +75,8 @@ jobs:
         run: python run_all.py --profiles windows_native
 
   macos-26-arm64:
-    runs-on: macos-26
+    # macos-26 preview pool auto-cancels after 15m queue; pin GA Apple Silicon macos-15
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

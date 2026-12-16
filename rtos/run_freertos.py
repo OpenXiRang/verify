@@ -68,6 +68,10 @@ FREERTOS_CFG = r"""#ifndef FREERTOS_CONFIG_H
 #define configISR_STACK_SIZE_WORDS              512
 #define INCLUDE_vTaskDelay                      1
 #define INCLUDE_vTaskDelete                     1
+#define configUSE_TIMERS                        1
+#define configTIMER_TASK_PRIORITY               3
+#define configTIMER_QUEUE_LENGTH                8
+#define configTIMER_TASK_STACK_DEPTH            256
 #define INCLUDE_xTaskGetSchedulerState          1
 #endif
 """
@@ -116,9 +120,11 @@ FREERTOS_MAIN = r"""#include <stdint.h>
 #include "task.h"
 #include "queue.h"
 #include "semphr.h"
+#include "timers.h"
 
 #define UART_BASE   0x10000000UL
 #define SYSCON_BASE 0x00100000UL
+#define PLIC_BASE   0x0C000000UL
 
 static void uart_puts(const char *s) {
     while (*s) {
@@ -128,7 +134,48 @@ static void uart_puts(const char *s) {
 }
 
 static QueueHandle_t q;
+static QueueHandle_t irq_q;
 static SemaphoreHandle_t sem;
+static SemaphoreHandle_t pi_mtx;
+static SemaphoreHandle_t pi_started;
+static volatile uint32_t swtimer_hits = 0;
+static volatile int pi_order = 0;
+
+void freertos_risc_v_application_interrupt_handler(void) {
+    uint32_t irq = *(volatile uint32_t *)(PLIC_BASE + 0x200004UL);
+    BaseType_t hpw = pdFALSE;
+    if (irq == 10U) {
+        uint8_t ch = *(volatile uint8_t *)(UART_BASE + 0);
+        *(volatile uint8_t *)(UART_BASE + 1) = 0x00;
+        xQueueSendFromISR(irq_q, &ch, &hpw);
+        *(volatile uint32_t *)(PLIC_BASE + 0x200004UL) = irq;
+    }
+    portYIELD_FROM_ISR(hpw);
+}
+
+static void sw_timer_cb(TimerHandle_t t) {
+    (void)t;
+    swtimer_hits++;
+}
+
+static void task_pi_low(void *arg) {
+    (void)arg;
+    xSemaphoreTake(pi_mtx, portMAX_DELAY);
+    xSemaphoreGive(pi_started);
+    vTaskDelay(5);
+    pi_order = 1;
+    xSemaphoreGive(pi_mtx);
+    vTaskDelete(NULL);
+}
+
+static void task_pi_high(void *arg) {
+    (void)arg;
+    xSemaphoreTake(pi_started, portMAX_DELAY);
+    xSemaphoreTake(pi_mtx, portMAX_DELAY);
+    if (pi_order == 1) pi_order = 2;
+    xSemaphoreGive(pi_mtx);
+    vTaskDelete(NULL);
+}
 
 static void task_prod(void *arg) {
     (void)arg;
@@ -148,7 +195,37 @@ static void task_cons(void *arg) {
         if (xQueueReceive(q, &v, portMAX_DELAY) == pdPASS) sum += v;
     }
     xSemaphoreTake(sem, portMAX_DELAY);
-    if (sum == 15) {
+
+    /* Trigger PLIC IRQ 10 UART16550 loopback ISR -> QueueFromISR */
+    *(volatile uint32_t *)(PLIC_BASE + 10 * 4) = 2U;
+    *(volatile uint32_t *)(PLIC_BASE + 0x002000UL) = (1U << 10);
+    *(volatile uint32_t *)(PLIC_BASE + 0x200000UL) = 0U;
+    __asm__ volatile("csrs mie, %0" :: "r"(1UL << 11));
+    *(volatile uint8_t *)(UART_BASE + 4) = 0x10;
+    *(volatile uint8_t *)(UART_BASE + 1) = 0x01;
+    *(volatile uint8_t *)(UART_BASE + 0) = 0x4B;
+    uint8_t rx = 0;
+    BaseType_t got_irq = xQueueReceive(irq_q, &rx, pdMS_TO_TICKS(100));
+    *(volatile uint8_t *)(UART_BASE + 4) = 0x00;
+
+    /* Wait for SW timer & PI mutex */
+    vTaskDelay(35);
+    size_t h_before = xPortGetFreeHeapSize();
+    void *ptrs[8];
+    for (int i = 0; i < 8; i++) {
+        ptrs[i] = pvPortMalloc(64U * (size_t)(i + 1));
+    }
+    for (int i = 7; i >= 0; i--) {
+        vPortFree(ptrs[i]);
+    }
+    size_t h_after = xPortGetFreeHeapSize();
+
+    if (got_irq == pdPASS && rx == 0x4B) uart_puts("FREERTOS_PLIC_ISR_QUEUE_PASS\n");
+    if (pi_order == 2) uart_puts("FREERTOS_MUTEX_PI_PASS\n");
+    if (swtimer_hits >= 3) uart_puts("FREERTOS_SWTIMER_PASS\n");
+    if (h_before == h_after) uart_puts("FREERTOS_HEAP_STRESS_PASS\n");
+
+    if (sum == 15 && got_irq == pdPASS && rx == 0x4B && pi_order == 2 && swtimer_hits >= 3 && h_before == h_after) {
         uart_puts("FREERTOS_RTOS_PASS\n");
         *(volatile uint32_t *)SYSCON_BASE = 0x5555U;
     } else {
@@ -164,14 +241,20 @@ void vApplicationStackOverflowHook(TaskHandle_t t, char *n) { (void)t; (void)n; 
 int main(void) {
     uart_puts("Booting FreeRTOS-Kernel...\n");
     q = xQueueCreate(8, sizeof(uint32_t));
+    irq_q = xQueueCreate(4, sizeof(uint8_t));
     sem = xSemaphoreCreateBinary();
+    pi_mtx = xSemaphoreCreateMutex();
+    pi_started = xSemaphoreCreateBinary();
+    TimerHandle_t tm = xTimerCreate("tm", pdMS_TO_TICKS(8), pdTRUE, NULL, sw_timer_cb);
+    xTimerStart(tm, 0);
+    xTaskCreate(task_pi_low, "pil", 256, NULL, 1, NULL);
+    xTaskCreate(task_pi_high, "pih", 256, NULL, 4, NULL);
     xTaskCreate(task_prod, "prod", 512, NULL, 2, NULL);
     xTaskCreate(task_cons, "cons", 512, NULL, 2, NULL);
     vTaskStartScheduler();
     return 0;
 }
 """
-
 
 def main() -> int:
     cache = pathlib.Path("/tmp/os-cache/FreeRTOS-Kernel")
@@ -199,6 +282,7 @@ def main() -> int:
         str(cache / "tasks.c"),
         str(cache / "queue.c"),
         str(cache / "list.c"),
+        str(cache / "timers.c"),
         str(cache / "portable/MemMang/heap_4.c"),
         str(port_dir / "port.c"),
         str(port_dir / "portASM.S"),
@@ -219,7 +303,9 @@ def main() -> int:
         "qemu-system-riscv32", "-M", "virt", "-m", "64M", "-nographic",
         "-bios", "none", "-kernel", str(elf),
     ], timeout=30)
-    assert rc == 0 and "FREERTOS_RTOS_PASS" in out, f"FreeRTOS failed rc={rc}:\n{out}"
+    for tok in ("FREERTOS_PLIC_ISR_QUEUE_PASS", "FREERTOS_MUTEX_PI_PASS", "FREERTOS_SWTIMER_PASS", "FREERTOS_HEAP_STRESS_PASS", "FREERTOS_RTOS_PASS"):
+        assert tok in out, f"Missing {tok} in FreeRTOS output:\n{out}"
+    assert rc == 0, f"FreeRTOS failed rc={rc}:\n{out}"
     print("[FreeRTOS] FREERTOS_RTOS_PASS", flush=True)
     return 0
 

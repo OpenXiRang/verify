@@ -74,6 +74,12 @@ SUITES: dict[str, list[str]] = {
     "gui_x11_wayland": [sys.executable, str(ROOT / "gui/run_x11_wayland.py")],
     "gui_toolkits": [sys.executable, str(ROOT / "gui/run_toolkits.py")],
     "gui_webkit": [sys.executable, str(ROOT / "gui/run_webkit.py")],
+    "web_browser_evm": [sys.executable, str(ROOT / "web/run_web_browser_evm.py")],
+    "arch_rv_fullstack": [sys.executable, str(ROOT / "arch/run_arch_fullstack.py"), "--arch", "rv64"],
+    "arch_la_fullstack": [sys.executable, str(ROOT / "arch/run_arch_fullstack.py"), "--arch", "la64"],
+    "arch_aa_fullstack": [sys.executable, str(ROOT / "arch/run_arch_fullstack.py"), "--arch", "aa64"],
+    "arch_xx_fullstack": [sys.executable, str(ROOT / "arch/run_arch_fullstack.py"), "--arch", "xx64"],
+    "arch_mp_fullstack": [sys.executable, str(ROOT / "arch/run_arch_fullstack.py"), "--arch", "mp64"],
     "openharmony_std": [sys.executable, str(ROOT / "os/run_openharmony_std.py")],
     "android": [sys.executable, str(ROOT / "os/run_android.py")],
     "reactos_nt": [sys.executable, str(ROOT / "os/run_reactos.py")],
@@ -94,16 +100,16 @@ PRESETS: dict[str, list[str]] = {
         "linux", "linux_nommu", "freebsd", "freertos", "rtthread", "threadx", "bench",
     ],
     "core_la": [
-        "arch_la_isa", "bench",
+        "arch_la_isa", "arch_la_fullstack", "bench",
     ],
     "core_mp": [
-        "arch_mp_isa",
+        "arch_mp_isa", "arch_mp_fullstack",
     ],
     "core_aa": [
-        "arch_aa_isa",
+        "arch_aa_isa", "arch_aa_fullstack",
     ],
     "core_xx": [
-        "arch_xx_isa",
+        "arch_xx_isa", "arch_xx_fullstack",
     ],
     "core_accel": [
         "arch_accel", "arch_rv_ext",
@@ -131,7 +137,7 @@ PRESETS: dict[str, list[str]] = {
         "ubuntu_systemd", "buildroot", "openkylin", "openruyi", "qemu11",
     ],
     "gui_tui": [
-        "tui_pyte", "gui_x11_wayland", "gui_toolkits", "gui_webkit",
+        "tui_pyte", "gui_x11_wayland", "gui_toolkits", "gui_webkit", "web_browser_evm",
     ],
     "win_mac_android": [
         "android", "reactos_nt", "windows_native", "macos_native",

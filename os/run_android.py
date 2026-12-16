@@ -215,6 +215,36 @@ def main() -> int:
         time.sleep(1.5)
         print("[android] ANDROID_APP_ACTIVITY_PASS", flush=True)
 
+
+        # 4b. /proc/interrupts delta across real input tap/swipe + native EVM HTTP suite
+        def _irq_sum() -> int:
+            txt = adb_run(adb, serial, ["shell", "cat /proc/interrupts"]).stdout
+            tot = 0
+            for ln in txt.splitlines()[1:]:
+                for tok in ln.split()[1:]:
+                    if tok.isdigit():
+                        tot += int(tok)
+                    else:
+                        break
+            return tot
+
+        irq0 = _irq_sum()
+        adb_run(adb, serial, ["shell", "input tap 540 800 && input swipe 540 1200 540 400 200"])
+        time.sleep(1.0)
+        irq1 = _irq_sum()
+        assert irq1 > irq0, f"Android interrupts did not advance: {irq0} -> {irq1}"
+        print(f"[android] ANDROID_IRQ_INPUT_DELTA_PASS {irq0}->{irq1}", flush=True)
+
+        evm_src = pathlib.Path(__file__).resolve().parent.parent / "apps/evm_http_suite.c"
+        evm_bin = tmpdir / "evm_http_android"
+        subprocess.run(["gcc", "-O2", "-static", "-pthread", str(evm_src), "-o", str(evm_bin)], check=True)
+        adb_run(adb, serial, ["push", str(evm_bin), "/data/local/tmp/evm_http_suite"])
+        adb_run(adb, serial, ["shell", "chmod +x /data/local/tmp/evm_http_suite"])
+        evm_out = adb_run(adb, serial, ["shell", "/data/local/tmp/evm_http_suite"], timeout=45).stdout
+        for tok in ("KECCAK256_VECTORS_PASS", "EVM_ERC20_DEPLOY_TRANSFER_REVERT_PASS", "HTTP_JSONRPC_EVM_PASS", "EVM_HTTP_FULLSTACK_PASS"):
+            assert tok in evm_out, f"Android EVM HTTP missing {tok}: {evm_out}"
+        print("[android] ANDROID_EVM_HTTP_PASS", flush=True)
+
         # 5. Real SurfaceFlinger screencap pixel verification
         png_path = tmpdir / "screen.png"
         sc = subprocess.run([str(adb), "-s", serial, "exec-out", "screencap", "-p"], capture_output=True, env=env, check=True)

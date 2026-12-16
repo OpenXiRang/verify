@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import zlib
 
 WIN_C_APP = r"""#define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -314,6 +316,134 @@ def verify_native_c_and_wdm_sys() -> None:
         print(f"[windows_native] WIN_WDM_SYS_DRIVER_ABI_PASS magic=0x{magic:x} subsystem={subsystem}", flush=True)
 
 
+
+
+def _png_nonblank_pixels(png_path: pathlib.Path) -> int:
+    data = png_path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", "Invalid PNG header"
+    pos = 8
+    w = h = 0
+    idat = bytearray()
+    while pos + 8 <= len(data):
+        ln = struct.unpack_from(">I", data, pos)[0]
+        tag = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + ln]
+        pos += 12 + ln
+        if tag == b"IHDR":
+            w, h = struct.unpack_from(">II", chunk, 0)
+        elif tag == b"IDAT":
+            idat.extend(chunk)
+        elif tag == b"IEND":
+            break
+    raw = zlib.decompress(bytes(idat))
+    stride = 1 + w * 4
+    if len(raw) < stride * h:
+        stride = 1 + w * 3
+    bpp = 4 if len(raw) >= (1 + w * 4) * h else 3
+    nonblank = 0
+    for y in range(0, h, 4):
+        row_off = y * (1 + w * bpp) + 1
+        for x in range(0, w, 4):
+            p = row_off + x * bpp
+            if p + 3 <= len(raw) and (raw[p] + raw[p + 1] + raw[p + 2]) > 30:
+                nonblank += 1
+    return nonblank * 16
+
+
+def verify_iocp_timer_devio() -> None:
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateIoCompletionPort.restype = wt.HANDLE
+    k32.CreateIoCompletionPort.argtypes = [wt.HANDLE, wt.HANDLE, ctypes.c_size_t, wt.DWORD]
+    k32.PostQueuedCompletionStatus.restype = wt.BOOL
+    k32.PostQueuedCompletionStatus.argtypes = [wt.HANDLE, wt.DWORD, ctypes.c_size_t, ctypes.c_void_p]
+    k32.GetQueuedCompletionStatus.restype = wt.BOOL
+    k32.GetQueuedCompletionStatus.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD), ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_void_p), wt.DWORD]
+    iocp = k32.CreateIoCompletionPort(wt.HANDLE(-1), None, 0, 0)
+    assert iocp, f"CreateIoCompletionPort failed: {ctypes.get_last_error()}"
+    assert k32.PostQueuedCompletionStatus(iocp, 0xCAFE, 0x1234, None)
+    nbytes = wt.DWORD(0)
+    ckey = ctypes.c_size_t(0)
+    ov = ctypes.c_void_p(0)
+    assert k32.GetQueuedCompletionStatus(iocp, ctypes.byref(nbytes), ctypes.byref(ckey), ctypes.byref(ov), 2000)
+    assert nbytes.value == 0xCAFE and ckey.value == 0x1234
+    k32.CloseHandle(iocp)
+
+    k32.CreateWaitableTimerW.restype = wt.HANDLE
+    k32.CreateWaitableTimerW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
+    k32.SetWaitableTimer.restype = wt.BOOL
+    k32.SetWaitableTimer.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.c_int64), wt.LONG, ctypes.c_void_p, ctypes.c_void_p, wt.BOOL]
+    k32.WaitForSingleObject.restype = wt.DWORD
+    k32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+    tmr = k32.CreateWaitableTimerW(None, True, None)
+    assert tmr
+    due = ctypes.c_int64(-400000)  # 40ms relative
+    assert k32.SetWaitableTimer(tmr, ctypes.byref(due), 0, None, None, False)
+    assert k32.WaitForSingleObject(tmr, 5000) == 0
+    k32.CloseHandle(tmr)
+
+    k32.CreateFileW.restype = wt.HANDLE
+    k32.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.DWORD, wt.DWORD, wt.HANDLE]
+    k32.WriteFile.restype = wt.BOOL
+    k32.WriteFile.argtypes = [wt.HANDLE, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.c_void_p]
+    hnul = k32.CreateFileW(r"\\.\NUL", 0x40000000, 3, None, 3, 0x80, None)
+    assert hnul != wt.HANDLE(-1).value
+    wr = wt.DWORD(0)
+    assert k32.WriteFile(hnul, b"XR_DEVIO_TEST\n", 14, ctypes.byref(wr), None) and wr.value == 14
+    k32.CloseHandle(hnul)
+    print("[windows_native] WIN_IOCP_TIMER_DEVIO_PASS", flush=True)
+
+
+def verify_evm_http_and_browser() -> None:
+    cl = shutil.which("cl") if (os.environ.get("INCLUDE") and os.environ.get("LIB")) else None
+    clang = shutil.which("clang")
+    if not (cl or clang):
+        if os.environ.get("CI") == "true":
+            raise RuntimeError("cl or clang required for Windows EVM HTTP suite")
+        print("[windows_native] EVM HTTP compiler not active locally; skipped", flush=True)
+        return
+    src = pathlib.Path(__file__).resolve().parent.parent / "apps/evm_http_suite.c"
+    with tempfile.TemporaryDirectory(prefix="xr_win_evm_") as td:
+        tmp = pathlib.Path(td)
+        exe = tmp / "evm_http_suite.exe"
+        if cl:
+            subprocess.run(["cl", "/nologo", "/O2", str(src), f"/Fe:{exe}", "ws2_32.lib"], check=True)
+        else:
+            subprocess.run([clang, "-O2", str(src), "-lws2_32", "-o", str(exe)], check=True)
+        res = subprocess.run([str(exe)], capture_output=True, text=True, check=True)
+        for tok in ("KECCAK256_VECTORS_PASS", "EVM_ERC20_DEPLOY_TRANSFER_REVERT_PASS", "HTTP_JSONRPC_EVM_PASS", "EVM_HTTP_FULLSTACK_PASS"):
+            assert tok in res.stdout, f"Missing {tok}: {res.stdout}"
+        print("[windows_native] WIN_EVM_HTTP_PASS", flush=True)
+
+        browser = next((p for p in (
+            shutil.which("msedge"),
+            shutil.which("chrome"),
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        ) if p and pathlib.Path(p).exists()), None)
+        if browser:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            srv = subprocess.Popen([str(exe), "--serve", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            try:
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < 8:
+                    ln = srv.stdout.readline()
+                    if "EVM_HTTP_SERVING" in ln:
+                        break
+                url = f"http://127.0.0.1:{port}/"
+                dom = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-sandbox", "--dump-dom", url], capture_output=True, text=True, timeout=30, check=True)
+                assert "XiRang EVM Contract Engine" in dom.stdout, "Missing dApp title in Edge/Chrome DOM"
+                png = tmp / "win_dapp.png"
+                subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-sandbox", "--window-size=800,600", f"--screenshot={png}", url], capture_output=True, timeout=30, check=True)
+                nb = _png_nonblank_pixels(png)
+                assert nb > 1000, f"Browser screenshot blank: {nb}"
+                print(f"[windows_native] WIN_BROWSER_RENDER_PASS nonblank={nb}", flush=True)
+            finally:
+                srv.terminate()
+                srv.wait(timeout=5)
+
 def main() -> int:
     if sys.platform != "win32":
         raise SystemExit("windows_native must run on Windows")
@@ -322,7 +452,9 @@ def main() -> int:
     verify_services_and_drivers()
     verify_win32_gui_gdi()
     verify_winsock2_and_tkinter()
+    verify_iocp_timer_devio()
     verify_native_c_and_wdm_sys()
+    verify_evm_http_and_browser()
     print("[windows_native] WINDOWS_NATIVE_ALL_PASS", flush=True)
     return 0
 
