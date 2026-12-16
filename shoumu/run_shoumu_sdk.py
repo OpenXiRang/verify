@@ -257,92 +257,14 @@ def main() -> int:
         _run(["rustc", "--edition", "2024", "--crate-type", "lib", "-D", "warnings",
               str(rs_probe), "-o", str(tmp / "libshoumu_probe.rlib")], env=env)
 
-        # 6. C firmware (-Wall -Werror) using ShouMu headers + real soc-mcu Bluesim RTL
-        fw_dir = tmp / "fw"
-        fw_dir.mkdir()
-        (fw_dir / "fw.ld").write_text(
-            'OUTPUT_ARCH("riscv")\nENTRY(_start)\n'
-            'SECTIONS {\n'
-            '  . = 0x80000000;\n'
-            '  .text.init : { *(.text.init) }\n'
-            '  .text : { *(.text*) }\n'
-            '  .rodata : { *(.rodata*) }\n'
-            '  .data : { *(.data*) }\n'
-            '  .bss : { *(.bss*) *(COMMON) }\n'
-            '}\n',
-            encoding="utf-8",
-        )
-        (fw_dir / "start.S").write_text(
-            ".section .text.init\n.globl _start\n_start:\n"
-            "  li sp, 0x800003C0\n"
-            "  call main\n"
-            "1:\n  j 1b\n",
-            encoding="utf-8",
-        )
-        (fw_dir / "app.c").write_text(
-            '#include <stdint.h>\n'
-            '#include "soc.h"\n'
-            '#include "soc_irqs.h"\n'
-            '#define REG32(base, off) (*(volatile uint32_t *)((uintptr_t)(base) + (off)))\n'
-            '#ifndef MEM_BASE\n#define MEM_BASE ((uintptr_t)0x80000000UL)\n#endif\n'
-            '#include "uart.h"\n'
-            '#include "gpio.h"\n'
-            '#include "aclint.h"\n'
-            "int main(void) {\n"
-            "    REG32(PLAT_UART0_BASE, UART_DIV) = 0x1A5u;\n"
-            "    uint32_t uart_rb = REG32(PLAT_UART0_BASE, UART_DIV);\n"
-            "    REG32(PLAT_CLINT0_BASE, 0x4000u) = 0x123u;\n"
-            "    uint32_t clint_rb = REG32(PLAT_CLINT0_BASE, 0x4000u);\n"
-            "    REG32(MEM_BASE, 0x3E0u) = 0x534D5521u;\n"
-            "    REG32(MEM_BASE, 0x3E4u) = uart_rb;\n"
-            "    REG32(MEM_BASE, 0x3E8u) = clint_rb;\n"
-            "    return 0;\n"
-            "}\n",
-            encoding="utf-8",
-        )
-        _run([
-            "riscv64-unknown-elf-gcc", "-march=rv32i", "-mabi=ilp32", "-Os",
-            "-ffreestanding", "-nostdlib", "-Wall", "-Werror",
-            f"-I{bsp / 'include'}", "-T", str(fw_dir / "fw.ld"),
-            str(fw_dir / "start.S"), str(fw_dir / "app.c"),
-            "-lgcc", "-o", str(fw_dir / "fw.elf"),
-        ], env=env)
-        _run(["riscv64-unknown-elf-objcopy", "-O", "binary", str(fw_dir / "fw.elf"), str(fw_dir / "fw.bin")], env=env)
-        raw = (fw_dir / "fw.bin").read_bytes()
-        assert len(raw) <= 0x3C0, f"Firmware too large for 1KB soc-mcu SRAM: {len(raw)} bytes"
-        raw += b"\x00" * ((-len(raw)) % 4)
-        words = [int.from_bytes(raw[i:i+4], "little") for i in range(0, len(raw), 4)]
-        print(f"ShouMu C firmware compiled cleanly: {len(words)} RV32I words ({len(raw)} bytes)")
-
-        # Assemble soc-mcu BSV via xirang
+        # 6. Compile soc-mcu Bluesim RTL ONCE with dynamic fw.hex / chk.hex loader
         soc_out = tmp / "soc_gen"
         _run([sys.executable, "-m", "xirang.cli", "-p", str(ws), "test", "soc-mcu", "--point", "Default", "-o", str(soc_out)], env=env)
 
-        # Generate SocProg.bsv & SocTb.bsv from compiled C firmware + soc-mcu tbskel
         tb_dir = tmp / "tb"
         tb_dir.mkdir()
-        rom = "\n".join(f"      {i}: return 32'h{w:08X};" for i, w in enumerate(words))
-        expect = [(0x3E0, 0x534D5521), (0x3E4, 0x1A5), (0x3E8, 0x123)]
-        chk = "\n".join(f"      {i}: return tuple2(32'h{0x80000000 + a:08X}, 32'h{v:08X});" for i, (a, v) in enumerate(expect))
-        (tb_dir / "SocProg.bsv").write_text(f"""package SocProg;
-Integer progLen = {len(words)};
-Integer chkLen  = {len(expect)};
-function Bit#(32) progWord(Bit#(32) i);
-  case (i)
-{rom}
-    default: return 32'h00000013;
-  endcase
-endfunction
-function Tuple2#(Bit#(32), Bit#(32)) checkAt(Bit#(32) i);
-  case (i)
-{chk}
-    default: return tuple2(0, 0);
-  endcase
-endfunction
-endpackage
-""", encoding="utf-8")
-
         (tb_dir / "SocTb.bsv").write_text("""package SocTb;
+import RegFile::*;
 import Apb4::*;
 import Hart::*;
 import Uart::*;
@@ -355,25 +277,29 @@ import Spi::*;
 import I2c::*;
 import Pinmux::*;
 import SocMcuPkg::*;
-import SocProg::*;
 
 typedef enum { Load, Run, Read, Done } Phase deriving (Bits, Eq);
 
 (* synthesize *)
 module mkSocTb(Empty);
+  RegFile#(Bit#(8), Bit#(32)) progMem <- mkRegFileFullLoad("fw.hex");
+  RegFile#(Bit#(8), Bit#(32)) chkMem  <- mkRegFileFullLoad("chk.hex");
   SocMcuIfc soc <- mkSocMcu;
+
   Reg#(Phase)    ph    <- mkReg(Load);
-  Reg#(Bit#(32)) idx   <- mkReg(0);
+  Reg#(Bit#(8))  idx   <- mkReg(0);
   Reg#(Bit#(2))  st    <- mkReg(0);
-  Reg#(Bit#(32)) wait_ <- mkReg(0);
+  Reg#(Bit#(20)) wait_ <- mkReg(0);
+  Reg#(Bit#(32)) cyc   <- mkReg(0);
   Reg#(Bool)     bad   <- mkReg(False);
   Reg#(Bit#(2))  tick  <- mkReg(0);
 
   Bool loading = ph == Load;
   Bool reading = ph == Read;
   Bool active  = loading || reading;
-  Bit#(32) addr = loading ? (32'h8000_0000 + (idx << 2)) : tpl_1(checkAt(idx));
-  Bit#(32) wdat = progWord(idx);
+  Bit#(32) chkLen = chkMem.sub(0);
+  Bit#(32) addr = loading ? (32'h8000_0000 + ({22'b0, idx, 2'b00})) : chkMem.sub((idx << 1) + 1);
+  Bit#(32) wdat = progMem.sub(idx);
 
   rule drive;
     soc.bus.req(addr, 3'b000, active, active && st == 1, loading, wdat, 4'hF);
@@ -397,7 +323,14 @@ module mkSocTb(Empty);
     soc.pinmux0_pins_if.pad_i(0);
   endrule
 
-  rule ticking; tick <= tick + 1; endrule
+  rule ticking;
+    tick <= tick + 1;
+    cyc <= cyc + 1;
+    if (cyc > 300000) begin
+      $display("TIMEOUT");
+      $finish(1);
+    end
+  endrule
 
   rule step;
     case (ph)
@@ -405,7 +338,7 @@ module mkSocTb(Empty);
         if (st == 0) st <= 1;
         else if (soc.bus.pready) begin
           st <= 0;
-          if (idx + 1 == fromInteger(progLen)) begin ph <= Run; idx <= 0; wait_ <= 0; end
+          if (idx == 8'd239) begin ph <= Run; idx <= 0; wait_ <= 0; end
           else idx <= idx + 1;
         end
       end
@@ -417,12 +350,12 @@ module mkSocTb(Empty);
         if (st == 0) st <= 1;
         else if (soc.bus.pready) begin
           st <= 0;
-          Bit#(32) want = tpl_2(checkAt(idx));
+          Bit#(32) want = chkMem.sub((idx << 1) + 2);
           if (soc.bus.prdata != want) begin
             $display("FAIL check %0d at %08h: got %08h want %08h", idx, addr, soc.bus.prdata, want);
             bad <= True;
           end
-          if (idx + 1 == fromInteger(chkLen)) ph <= Done;
+          if (zeroExtend(idx) + 1 >= chkLen) ph <= Done;
           else idx <= idx + 1;
         end
       end
@@ -448,15 +381,110 @@ endpackage
         _run(["bsc", "-sim", "-u", "-bdir", str(bdir), "-simdir", str(bdir), "-p", bpath, "-g", "mkSocTb", str(tb_dir / "SocTb.bsv")], env=env)
         sim_exe = bdir / "sim"
         _run(["bsc", "-sim", "-bdir", str(bdir), "-simdir", str(bdir), "-p", bpath, "-e", "mkSocTb", "-o", str(sim_exe)], env=env)
-        sim_res = _run([str(sim_exe)], env=env)
-        print(sim_res.stdout.strip())
-        assert "SHOUMU_SOC_RUNTIME_PASS" in sim_res.stdout
 
-        # 7. C++20 firmware using ShouMu cpp-constexpr backend on real soc-mcu Bluesim RTL
+        fw_dir = tmp / "fw"
+        fw_dir.mkdir()
+        (fw_dir / "fw.ld").write_text(
+            'OUTPUT_ARCH("riscv")\nENTRY(_start)\n'
+            'SECTIONS {\n'
+            '  . = 0x80000000;\n'
+            '  .text.init : { *(.text.init) }\n'
+            '  .text : { *(.text*) }\n'
+            '  .rodata : { *(.rodata*) }\n'
+            '  .data : { *(.data*) }\n'
+            '  .bss : { *(.bss*) *(COMMON) }\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        (fw_dir / "start.S").write_text(
+            ".section .text.init\n.globl _start\n_start:\n"
+            "  li sp, 0x800003C0\n"
+            "  call main\n"
+            "1:\n  j 1b\n",
+            encoding="utf-8",
+        )
+
+        def run_fw_on_soc_mcu(name: str, elf_path: pathlib.Path, magic: int, uart_v: int, clint_v: int) -> None:
+            bin_path = elf_path.with_suffix(".bin")
+            _run(["riscv64-unknown-elf-objcopy", "-O", "binary", str(elf_path), str(bin_path)], env=env)
+            raw = bin_path.read_bytes()
+            assert len(raw) <= 0x3C0, f"{name} firmware too large for 1KB soc-mcu SRAM: {len(raw)} bytes"
+            raw += b"\x00" * (0x3C0 - len(raw))
+            words = [int.from_bytes(raw[i:i+4], "little") for i in range(0, 0x3C0, 4)]
+            fw_hex = words + [0x00000013] * (256 - len(words))
+            (bdir / "fw.hex").write_text("\n".join(f"{w:08X}" for w in fw_hex) + "\n", encoding="utf-8")
+            chk_words = [
+                3,
+                0x800003E0, magic,
+                0x800003E4, uart_v,
+                0x800003E8, clint_v,
+            ]
+            chk_words += [0] * (256 - len(chk_words))
+            (bdir / "chk.hex").write_text("\n".join(f"{w:08X}" for w in chk_words) + "\n", encoding="utf-8")
+            sim_res = _run([str(sim_exe)], cwd=bdir, env=env)
+            print(f"RTL [{name}]: {sim_res.stdout.strip()}")
+            assert "SHOUMU_SOC_RUNTIME_PASS" in sim_res.stdout
+
+        # 7a. C (c-macros)
+        c_macros_src = fw_dir / "app_c_macros.c"
+        c_macros_src.write_text(
+            '#include <stdint.h>\n'
+            '#include "soc.h"\n'
+            '#define REG32(base, off) (*(volatile uint32_t *)((uintptr_t)(base) + (off)))\n'
+            '#include "uart.h"\n'
+            "int main(void) {\n"
+            "    REG32(PLAT_UART0_BASE, UART_DIV) = 0x1A5u;\n"
+            "    uint32_t u = REG32(PLAT_UART0_BASE, UART_DIV);\n"
+            "    REG32(PLAT_CLINT0_BASE, 0x4000u) = 0x123u;\n"
+            "    uint32_t c = REG32(PLAT_CLINT0_BASE, 0x4000u);\n"
+            "    REG32(MEM_BASE, 0x3E0u) = 0x434D4143u;\n"
+            "    REG32(MEM_BASE, 0x3E4u) = u;\n"
+            "    REG32(MEM_BASE, 0x3E8u) = c;\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        elf_cm = fw_dir / "fw_c_macros.elf"
+        _run([
+            "riscv64-unknown-elf-gcc", "-march=rv32i", "-mabi=ilp32", "-Os",
+            "-ffreestanding", "-nostdlib", "-Wall", "-Werror",
+            f"-I{bsp / 'include'}", "-T", str(fw_dir / "fw.ld"),
+            str(fw_dir / "start.S"), str(c_macros_src), "-lgcc", "-o", str(elf_cm),
+        ], env=env)
+        run_fw_on_soc_mcu("c-macros", elf_cm, 0x434D4143, 0x1A5, 0x123)
+
+        # 7b. C (c-struct)
+        c_struct_src = fw_dir / "app_c_struct.c"
+        c_struct_src.write_text(
+            '#include <stdint.h>\n'
+            '#include "soc_mcu_c_struct.h"\n'
+            "int main(void) {\n"
+            "    PLAT_UART0_PTR->div = 0x1B6u;\n"
+            "    uint32_t u = PLAT_UART0_PTR->div;\n"
+            "    PLAT_CLINT0_PTR->mtimecmp = 0x234u;\n"
+            "    uint32_t c = PLAT_CLINT0_PTR->mtimecmp;\n"
+            "    volatile uint32_t *out = (volatile uint32_t *)0x800003E0UL;\n"
+            "    out[0] = 0x43535452u;\n"
+            "    out[1] = u;\n"
+            "    out[2] = c;\n"
+            "    return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        elf_cs = fw_dir / "fw_c_struct.elf"
+        _run([
+            "riscv64-unknown-elf-gcc", "-march=rv32i", "-mabi=ilp32", "-Os",
+            "-ffreestanding", "-nostdlib", "-Wall", "-Werror",
+            f"-I{all_dir}", "-T", str(fw_dir / "fw.ld"),
+            str(fw_dir / "start.S"), str(c_struct_src), "-lgcc", "-o", str(elf_cs),
+        ], env=env)
+        run_fw_on_soc_mcu("c-struct", elf_cs, 0x43535452, 0x1B6, 0x234)
+
+        # 7c. C++20 (cpp-constexpr)
         cpp_fw = fw_dir / "app_cpp.cpp"
         cpp_fw.write_text(
             '#include "soc_mcu_cpp_constexpr.hpp"\n'
-            "extern \"C\" int main() {\n"
+            'extern "C" int main() {\n'
             "    using namespace shoumu::soc_mcu;\n"
             "    plat_uart0::div_reg::write(0x2B6u);\n"
             "    ::uint32_t u = plat_uart0::div_reg::read();\n"
@@ -469,42 +497,123 @@ endpackage
             "}\n",
             encoding="utf-8",
         )
+        elf_cpp = fw_dir / "fw_cpp.elf"
         _run([
             "riscv64-unknown-elf-g++", "-march=rv32i", "-mabi=ilp32", "-std=c++20",
             "-fno-exceptions", "-fno-rtti", "-Os", "-ffreestanding", "-nostdlib",
             "-Wall", "-Werror", f"-I{all_dir}", "-T", str(fw_dir / "fw.ld"),
-            str(fw_dir / "start.S"), str(cpp_fw), "-lgcc", "-o", str(fw_dir / "fw_cpp.elf"),
+            str(fw_dir / "start.S"), str(cpp_fw), "-lgcc", "-o", str(elf_cpp),
         ], env=env)
-        _run(["riscv64-unknown-elf-objcopy", "-O", "binary", str(fw_dir / "fw_cpp.elf"), str(fw_dir / "fw_cpp.bin")], env=env)
-        raw2 = (fw_dir / "fw_cpp.bin").read_bytes()
-        assert len(raw2) <= 0x3C0, f"C++ firmware too large: {len(raw2)} bytes"
-        raw2 += b"\x00" * ((-len(raw2)) % 4)
-        words2 = [int.from_bytes(raw2[i:i+4], "little") for i in range(0, len(raw2), 4)]
-        rom2 = "\n".join(f"      {i}: return 32'h{w:08X};" for i, w in enumerate(words2))
-        expect2 = [(0x3E0, 0x43505021), (0x3E4, 0x2B6), (0x3E8, 0x456)]
-        chk2 = "\n".join(f"      {i}: return tuple2(32'h{0x80000000 + a:08X}, 32'h{v:08X});" for i, (a, v) in enumerate(expect2))
-        (tb_dir / "SocProg.bsv").write_text(f"""package SocProg;
-Integer progLen = {len(words2)};
-Integer chkLen  = {len(expect2)};
-function Bit#(32) progWord(Bit#(32) i);
-  case (i)
-{rom2}
-    default: return 32'h00000013;
-  endcase
-endfunction
-function Tuple2#(Bit#(32), Bit#(32)) checkAt(Bit#(32) i);
-  case (i)
-{chk2}
-    default: return tuple2(0, 0);
-  endcase
-endfunction
-endpackage
-""", encoding="utf-8")
-        _run(["bsc", "-sim", "-u", "-bdir", str(bdir), "-simdir", str(bdir), "-p", bpath, "-g", "mkSocTb", str(tb_dir / "SocTb.bsv")], env=env)
-        _run(["bsc", "-sim", "-bdir", str(bdir), "-simdir", str(bdir), "-p", bpath, "-e", "mkSocTb", "-o", str(sim_exe)], env=env)
-        sim_res2 = _run([str(sim_exe)], env=env)
-        print("C++20 cpp-constexpr RTL:", sim_res2.stdout.strip())
-        assert "SHOUMU_SOC_RUNTIME_PASS" in sim_res2.stdout
+        run_fw_on_soc_mcu("cpp-constexpr", elf_cpp, 0x43505021, 0x2B6, 0x456)
+
+        # 7d. All 6 Rust backends cross-compiled for riscv32i-unknown-none-elf and run on real RTL
+        rv_stubs = tmp / "rust_stubs_rv32"
+        rv_stubs.mkdir(exist_ok=True)
+        for sname in ("bitflags", "bytemuck", "bounded_registers", "register", "tock_registers"):
+            _run([
+                "rustc", "--edition", "2024", "--target", "riscv32i-unknown-none-elf",
+                "--crate-type", "lib", "--crate-name", sname, "-C", "opt-level=s",
+                str(stubs / f"{sname}.rs"), "-o", str(rv_stubs / f"lib{sname}.rlib"),
+            ], env=env)
+
+        rust_rtl_cases = [
+            ("tock-registers", "soc_mcu_tock_registers.rs", ["--extern", f"tock_registers={rv_stubs / 'libtock_registers.rlib'}"],
+             "plat_uart0::BASE_ADDR", "plat_clint0::BASE_ADDR", 0x52544F4B, 0x111, 0x222),
+            ("svd2rust", "soc_mcu_svd2rust.rs", [],
+             "plat_uart0::BASE_ADDR", "plat_clint0::BASE_ADDR", 0x52535644, 0x133, 0x244),
+            ("register", "soc_mcu_register.rs", ["--extern", f"register={rv_stubs / 'libregister.rlib'}"],
+             "plat_uart0::BASE", "plat_clint0::BASE", 0x52524547, 0x155, 0x266),
+            ("bounded_registers", "soc_mcu_bounded_registers.rs", ["--extern", f"bounded_registers={rv_stubs / 'libbounded_registers.rlib'}"],
+             "plat_uart0::BASE", "plat_clint0::BASE", 0x52424E44, 0x177, 0x288),
+            ("bitflags", "soc_mcu_bitflags.rs", ["--extern", f"bitflags={rv_stubs / 'libbitflags.rlib'}"],
+             "plat_uart0::BASE", "plat_clint0::BASE", 0x52424954, 0x199, 0x2AA),
+            ("bytemuck", "soc_mcu_bytemuck.rs", ["--extern", f"bytemuck={rv_stubs / 'libbytemuck.rlib'}"],
+             "PLAT_UART0_BASE", "PLAT_CLINT0_BASE", 0x52425954, 0x1BB, 0x2CC),
+        ]
+        for bname, rf, rargs, uexpr, cexpr, magic, uv, cv in rust_rtl_cases:
+            rtxt = (all_dir / rf).read_text(encoding="utf-8")
+            if rf == "soc_mcu_bytemuck.rs":
+                rtxt = rtxt.replace("use bytemuck::{Pod, Zeroable};", "")
+                rtxt = rtxt.replace("#[derive(Copy, Clone, Zeroable, Pod)]", "#[derive(Copy, Clone)]")
+            mod_rs = fw_dir / f"mod_{bname.replace('-', '_')}.rs"
+            mod_rs.write_text(rtxt, encoding="utf-8")
+            app_rs = fw_dir / f"app_{bname.replace('-', '_')}.rs"
+            app_rs.write_text(
+                f"#![no_std]\n"
+                f"mod smu;\n"
+                f"use smu::*;\n"
+                f'#[unsafe(no_mangle)]\n'
+                f'pub extern "C" fn main() -> i32 {{\n'
+                f"    unsafe {{\n"
+                f"        let uart_div = ({uexpr} + 0x18) as *mut u32;\n"
+                f"        core::ptr::write_volatile(uart_div, {uv:#x});\n"
+                f"        let u = core::ptr::read_volatile(uart_div);\n"
+                f"        let mtimecmp = ({cexpr} + 0x4000) as *mut u32;\n"
+                f"        core::ptr::write_volatile(mtimecmp, {cv:#x});\n"
+                f"        let c = core::ptr::read_volatile(mtimecmp);\n"
+                f"        let out = 0x800003E0usize as *mut u32;\n"
+                f"        core::ptr::write_volatile(out.add(0), {magic:#x});\n"
+                f"        core::ptr::write_volatile(out.add(1), u);\n"
+                f"        core::ptr::write_volatile(out.add(2), c);\n"
+                f"    }}\n"
+                f"    0\n"
+                f"}}\n",
+                encoding="utf-8",
+            )
+            # Symlink/write gen.rs next to app_rs or pass --crate-type staticlib/obj with mod path
+            (fw_dir / "smu.rs").write_text(rtxt, encoding="utf-8")
+            obj_rs = fw_dir / f"fw_{bname.replace('-', '_')}.o"
+            _run([
+                "rustc", "--edition", "2024", "--target", "riscv32i-unknown-none-elf",
+                "--crate-type", "lib", "--emit=obj", "-C", "opt-level=s", "-C", "panic=abort",
+                *rargs, str(app_rs), "-o", str(obj_rs),
+            ], env=env)
+            elf_rs = fw_dir / f"fw_{bname.replace('-', '_')}.elf"
+            _run([
+                "riscv64-unknown-elf-gcc", "-march=rv32i", "-mabi=ilp32",
+                "-ffreestanding", "-nostdlib", "-T", str(fw_dir / "fw.ld"),
+                str(fw_dir / "start.S"), str(obj_rs), "-lgcc", "-o", str(elf_rs),
+            ], env=env)
+            run_fw_on_soc_mcu(bname, elf_rs, magic, uv, cv)
+
+        # 7e. Both Zig backends cross-compiled for riscv32-freestanding and run on real RTL
+        zig_rtl_cases = [
+            ("zig-mmio", "soc_mcu_zig_mmio.zig", "gen.PlatUart0.base_addr", "gen.PlatClint0.base_addr", 0x5A494731, 0x1DD, 0x2EE),
+            ("microzig-regz", "soc_mcu_microzig_regz.zig", "@intFromPtr(gen.PLAT_UART0)", "@intFromPtr(gen.PLAT_CLINT0)", 0x5A494732, 0x1EF, 0x2FA),
+        ]
+        for bname, zf, uexpr, cexpr, magic, uv, cv in zig_rtl_cases:
+            (fw_dir / "gen.zig").write_text((all_dir / zf).read_text(encoding="utf-8"), encoding="utf-8")
+            app_zig = fw_dir / f"app_{bname.replace('-', '_')}.zig"
+            app_zig.write_text(
+                f'const gen = @import("gen.zig");\n'
+                f"export fn main() callconv(.c) i32 {{\n"
+                f"    const uart_div: *volatile u32 = @ptrFromInt({uexpr} + 0x18);\n"
+                f"    uart_div.* = {uv:#x};\n"
+                f"    const u = uart_div.*;\n"
+                f"    const mtimecmp: *volatile u32 = @ptrFromInt({cexpr} + 0x4000);\n"
+                f"    mtimecmp.* = {cv:#x};\n"
+                f"    const c = mtimecmp.*;\n"
+                f"    const out: [*]volatile u32 = @ptrFromInt(0x800003E0);\n"
+                f"    out[0] = {magic:#x};\n"
+                f"    out[1] = u;\n"
+                f"    out[2] = c;\n"
+                f"    return 0;\n"
+                f"}}\n",
+                encoding="utf-8",
+            )
+            obj_zig = fw_dir / f"fw_{bname.replace('-', '_')}.o"
+            _run([
+                "zig", "build-obj", "-target", "riscv32-freestanding",
+                "-mcpu=generic_rv32", "-OReleaseSmall",
+                str(app_zig), f"-femit-bin={obj_zig}",
+            ], env=env)
+            elf_zig = fw_dir / f"fw_{bname.replace('-', '_')}.elf"
+            _run([
+                "riscv64-unknown-elf-gcc", "-march=rv32i", "-mabi=ilp32",
+                "-ffreestanding", "-nostdlib", "-T", str(fw_dir / "fw.ld"),
+                str(fw_dir / "start.S"), str(obj_zig), "-lgcc", "-o", str(elf_zig),
+            ], env=env)
+            run_fw_on_soc_mcu(bname, elf_zig, magic, uv, cv)
     return 0
 
 
