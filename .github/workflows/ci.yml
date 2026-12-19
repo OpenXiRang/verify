@@ -379,6 +379,8 @@ jobs:
           python3 run_all.py --profiles userspace_full
 
   containers-p8s:
+    env:
+      GH_TOKEN: ${{ github.token }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:

@@ -100,18 +100,31 @@ def ensure_prometheus_riscv64(cache: pathlib.Path) -> pathlib.Path:
     bin_path = cache / "prometheus"
     if bin_path.exists() and bin_path.stat().st_size > 0:
         return bin_path
-    req = urllib.request.Request(
-        "https://api.github.com/repos/prometheus/prometheus/releases/latest",
-        headers={"User-Agent": "OpenXiRang-Verify/1.0"},
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        rel = json.loads(resp.read().decode("utf-8"))
-    asset = next(
-        (a for a in rel.get("assets", []) if a["name"].endswith("linux-riscv64.tar.gz")),
-        None,
-    )
-    assert asset is not None, "prometheus linux-riscv64.tar.gz asset not found in latest release"
-    tgz = download(asset["browser_download_url"], cache / asset["name"], timeout=120)
+    headers = {"User-Agent": "OpenXiRang-Verify/1.0"}
+    tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    url = None
+    name = "prometheus-3.9.1.linux-riscv64.tar.gz"
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/prometheus/prometheus/releases/latest",
+            headers=headers,
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            rel = json.loads(resp.read().decode("utf-8"))
+        asset = next(
+            (a for a in rel.get("assets", []) if a["name"].endswith("linux-riscv64.tar.gz")),
+            None,
+        )
+        if asset is not None:
+            url = asset["browser_download_url"]
+            name = asset["name"]
+    except Exception:
+        pass
+    if url is None:
+        url = f"https://github.com/prometheus/prometheus/releases/download/v3.9.1/{name}"
+    tgz = download(url, cache / name, timeout=120)
     with tarfile.open(tgz, "r:gz") as tf:
         for m in tf.getmembers():
             if m.name.endswith("/prometheus"):
