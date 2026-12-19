@@ -172,7 +172,7 @@ jobs:
           path: ~/tools/bsc
           key: bsc-2026.07.1-${{ runner.os }}
       - name: Install BSC if not cached
-        if: steps.bsc-cache-smu.outputs.cache-hit != 'true'
+        if: steps.bsc-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p ~/tools/bsc
@@ -191,7 +191,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"
-          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc,formal_core_ip,formal_domain_ip,formal_all_l4,formal_v3_prove
+          python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc,formal_core_ip,formal_domain_ip,formal_all_l4,formal_v3_prove,formal_b11
 
   arch-isa:
     runs-on: ubuntu-26.04
