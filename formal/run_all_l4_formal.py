@@ -27,6 +27,7 @@ EXISTING_36 = {
     "alerthdl", "lcctrl", "otbn", "evunit", "rocc", "tsi",
 }
 NON_FLAT = ("cache", "cohdir", "rvdbg", "qmem", "spis")
+PKG_SBY_10 = ("blitter", "canxl", "dcls", "dsi", "edp", "hrpwm", "isp", "lpddr4", "opi", "sinc3")
 ALT_BUS = {"hwpe", "jesd204", "sata"}
 MUTATE_TARGETS = ("eth", "hdmi", "npu", "ddrc")
 MUTATE_RW: dict[str, tuple[str, str]] = {
@@ -47,7 +48,7 @@ def collect_flat_56(xr_repos: pathlib.Path) -> list[str]:
         for pkg in sorted(pdir.iterdir()):
             if (pkg / "ip.yaml").is_file():
                 n = pkg.name
-                if n not in EXISTING_36 and n not in NON_FLAT:
+                if n not in EXISTING_36 and n not in NON_FLAT and n not in PKG_SBY_10:
                     names.append(n)
     return sorted(names)
 
@@ -519,6 +520,32 @@ endmodule
     return (name, True, "non-flat depth=10")
 
 
+def run_pkg_sby_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool, str]:
+    name, xr_repos_str, solver, env = args
+    pkg_dir = resolve_pkg_dir(pathlib.Path(xr_repos_str), name)
+    src_formal = pkg_dir / "formal"
+    if not src_formal.is_dir():
+        return (name, False, f"missing formal dir: {src_formal}")
+    work = BUILD / f"pkg_{name}"
+    if work.exists():
+        shutil.rmtree(work)
+    shutil.copytree(src_formal, work)
+    sby_file = work / f"{name}.sby"
+    if not sby_file.is_file():
+        return (name, False, f"missing {sby_file.name}")
+    # Prefer installed z3 if present, otherwise switch to available solver
+    if not shutil.which("z3", path=env["PATH"]) and solver != "z3":
+        sby_txt = sby_file.read_text(encoding="utf-8")
+        sby_file.write_text(sby_txt.replace("smtbmc z3", f"smtbmc {solver}"), encoding="utf-8", newline="\n")
+    r = subprocess.run(
+        ["sby", "-f", sby_file.name],
+        cwd=str(work), env=env, capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        return (name, False, f"sby failed rc={r.returncode}:\n{r.stdout[-400:]}\n{r.stderr[-400:]}")
+    return (name, True, "pkg-sby prove depth=8")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--workers", type=int, default=6)
@@ -536,6 +563,7 @@ def main() -> int:
 
     tasks_flat = [(n, str(xr_repos), solver, env) for n in flat_56]
     tasks_nf = [(n, str(xr_repos), solver, env) for n in NON_FLAT]
+    tasks_pkg = [(n, str(xr_repos), solver, env) for n in PKG_SBY_10]
 
     results: list[tuple[str, bool, str]] = []
     with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as ex:
@@ -545,9 +573,12 @@ def main() -> int:
         for res in ex.map(run_non_flat_one, tasks_nf):
             results.append(res)
             print(f"[formal-l4] {res[0]}: {'PASS' if res[1] else 'FAIL'} ({res[2]})", flush=True)
+        for res in ex.map(run_pkg_sby_one, tasks_pkg):
+            results.append(res)
+            print(f"[formal-l4] {res[0]}: {'PASS' if res[1] else 'FAIL'} ({res[2]})", flush=True)
 
     fails = [r for r in results if not r[1]]
-    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS (56 flat + 5 non-flat, 4 mutated)", flush=True)
+    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS (56 flat + 5 non-flat + 10 pkg-sby, 4 mutated)", flush=True)
     if fails:
         for n, _, msg in fails:
             print(f"FAIL {n}: {msg}", file=sys.stderr)
