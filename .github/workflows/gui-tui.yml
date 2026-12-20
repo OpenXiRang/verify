@@ -81,3 +81,10 @@ jobs:
           python3 -m playwright install --with-deps chromium chromium-headless-shell firefox
       - name: Run Chromium + Firefox live EVM HTTP rendering and interaction suite
         run: python3 run_all.py --profiles web_browser_evm
+
+  ai-e2e:
+    uses: OpenXiRang/.github/.github/workflows/ai-e2e.yml@main
+    secrets: inherit
+    with:
+      working-directory: e2e
+      setup-cmd: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gcc

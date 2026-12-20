@@ -438,3 +438,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-linux-gnu gcc-riscv64-unknown-elf cpio
       - name: Run Heterogeneous AMP and 4-Node 2x2 Mesh NoC Suites
         run: python3 run_all.py --profiles topo_amp,topo_noc
+
+  pypi-e2e:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: "3.14"
+      - name: Install C/C++ compilers and device-tree compiler
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc g++ device-tree-compiler
+      - name: Run clean-room PyPI xirang 0.5.1 black-box user E2E
+        run: python3 run_all.py --profiles pypi_e2e

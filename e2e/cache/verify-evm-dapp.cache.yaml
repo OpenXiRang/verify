@@ -1,0 +1,18 @@
+midsceneVersion: 1.20.1
+cacheId: verify-evm-dapp
+caches:
+  - type: locate
+    prompt: the text input field
+    cache:
+      xpaths:
+        - /html/body/div[1]/input[1]
+  - type: locate
+    prompt: the "Transfer" button
+    cache:
+      xpaths:
+        - /html/body/div[1]/button[normalize-space()="Transfer"]
+  - type: locate
+    prompt: the "Test Revert" button
+    cache:
+      xpaths:
+        - /html/body/div[1]/button[normalize-space()="Test Revert"]

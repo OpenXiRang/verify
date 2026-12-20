@@ -6,4 +6,15 @@ target/
 __pycache__/
 *.pyc
 *.lock
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+node_modules/
+midscene_run/
+playwright-report/
+test-results/
 !.scalafmt.conf
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+DESIGN.md
