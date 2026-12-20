@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-TARGET_VERSION = "0.5.1"
+TARGET_VERSION = "0.5.2"
 
 
 def _clean_env() -> dict[str, str]:
@@ -191,7 +191,7 @@ def main() -> int:
                 proc.kill()
                 proc.wait(timeout=5)
 
-    print("[pypi_e2e] PYPI_XIRANG_0_5_1_BLACKBOX_E2E_PASS", flush=True)
+    print("[pypi_e2e] PYPI_XIRANG_0_5_2_BLACKBOX_E2E_PASS", flush=True)
     return 0
 
 
