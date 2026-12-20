@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clean-room external-user E2E installing published PyPI xirang==0.5.1 only."""
+"""Clean-room external-user E2E installing published PyPI xirang==0.6.0 only."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-TARGET_VERSION = "0.5.2"
+TARGET_VERSION = "0.6.0"
 
 
 def _clean_env() -> dict[str, str]:
@@ -90,6 +90,8 @@ def main() -> int:
         solved = tmp / "solved.json"
         _run([ran, *p, "solve", "extgpio", "--json", "-o", str(solved)], pkg, env)
         assert json.loads(solved.read_text(encoding="utf-8"))
+        schema_out = _run([ran, "schema", "--pkg", str(pkg)], pkg, env).stdout
+        assert "2020-12" in schema_out, schema_out[:300]
         gen_dir = tmp / "gen"
         _run([ran, *p, "gen", "extgpio", "-o", str(gen_dir), "--tb"], pkg, env)
         assert any(gen_dir.iterdir())
@@ -191,7 +193,7 @@ def main() -> int:
                 proc.kill()
                 proc.wait(timeout=5)
 
-    print("[pypi_e2e] PYPI_XIRANG_0_5_2_BLACKBOX_E2E_PASS", flush=True)
+    print("[pypi_e2e] PYPI_XIRANG_0_6_0_BLACKBOX_E2E_PASS", flush=True)
     return 0
 
 
