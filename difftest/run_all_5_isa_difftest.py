@@ -13,6 +13,10 @@ SUITES = [
     ("lacore", "htest/chisel_difftest.py"),
     ("mpcore", "htest/chisel_difftest.py"),
     ("xxcore", "htest/chisel_difftest.py"),
+    ("aacore", "htest/sys_os_boot.py"),
+    ("lacore", "htest/sys_os_boot.py"),
+    ("mpcore", "htest/sys_os_boot.py"),
+    ("xxcore", "htest/sys_os_boot.py"),
 ]
 
 

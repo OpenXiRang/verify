@@ -33,6 +33,8 @@ PKG_SBY_P2 = (
     ("ipstorage", "sdhci", "sdhci.sby"),
     ("ipnet", "pcie", "pcie.sby"),
     ("ipnet", "usb", "usb_xhci.sby"),
+    ("ipnet", "typec", "typec_pd.sby"),
+    ("ipnet", "usb", "usb4.sby"),
 )
 ALT_BUS = {"hwpe", "jesd204", "sata"}
 MUTATE_TARGETS = ("eth", "hdmi", "npu", "ddrc")

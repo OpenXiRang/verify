@@ -37,6 +37,7 @@ TARGETS = [
     ("xrphy", "formal/xrphy.sby"),
     ("xrphy", "formal/serdes_pcs.sby"),
     ("xrphy", "formal/serdes_adpma.sby"),
+    ("xrphy", "formal/serdes_eq_bert.sby"),
     ("amba", "formal/amba.sby"),
     ("tilelink", "formal/tilelink.sby"),
     ("wishbone", "formal/wishbone.sby"),

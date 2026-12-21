@@ -131,6 +131,63 @@ def _run_negative_mutation(pkg_dir: pathlib.Path, tmp: pathlib.Path, env: dict[s
     return "FAIL_FRAME_RESET_OE"
 
 
+
+def _check_thesis_pkg(pkg_dir: pathlib.Path, spec: dict, tmp: pathlib.Path, env: dict[str, str], repo: str, do_mut: bool) -> tuple[dict, str | None]:
+    dj = json.loads((pkg_dir / "design.json").read_text(encoding="utf-8"))
+    sj = json.loads((pkg_dir / "spec.json").read_text(encoding="utf-8"))
+    assert dj["platform"] == spec["pdk_id"] and dj["io_width"] == 66 and sj["io_limit"] <= 73
+    assert sj["max_single_file_mb"] <= 100
+    upf_txt = (pkg_dir / "constraints/soc_thesis.upf").read_text(encoding="utf-8")
+    for tok in ("create_power_domain PD_TOP", "create_power_domain PD_CORE", "set_isolation iso_core"):
+        assert tok in upf_txt, f"{pkg_dir}/constraints/soc_thesis.upf: missing '{tok}'"
+    rcpt = yaml.safe_load((pkg_dir / "signoff_receipt.yaml").read_text(encoding="utf-8"))
+    assert rcpt.get("platform") == spec["pdk_id"]
+    assert int(rcpt.get("klayout_drc_violations", -1)) == 0
+    if "klayout_lvs_status" in rcpt:
+        assert rcpt["klayout_lvs_status"] == "match"
+    if "lvs_violations" in rcpt:
+        assert int(rcpt["lvs_violations"]) == 0
+    for k, v in rcpt.get("sta_corners", {}).items():
+        if isinstance(v, dict):
+            assert float(v.get("tns_ns", 0.0)) == 0.0, (repo, k, v)
+    rtl_u = pkg_dir / "rtl/SocThesisMpw.sv"
+    rtl_f = pkg_dir / "rtl/FrameSocThesisMpw.sv"
+    tb_u = pkg_dir / "tests/SocThesisMpwTb.sv"
+    tb_f = pkg_dir / "tests/FrameSocThesisMpwTb.sv"
+    if shutil.which("verilator", path=env["PATH"]):
+        subprocess.run(["verilator", "--lint-only", "-Wall", "--top-module", "SocThesisMpw", str(rtl_u)], env=env, check=True, capture_output=True)
+        subprocess.run(["verilator", "--lint-only", "-Wall", "--top-module", "FrameSocThesisMpw", str(rtl_u), str(rtl_f)], env=env, check=True, capture_output=True)
+    cells_u = cells_f = None
+    if shutil.which("yosys", path=env["PATH"]):
+        ru = subprocess.run(["yosys", "-p", f"read_verilog -sv {rtl_u}; synth -top SocThesisMpw; stat"], env=env, check=True, text=True, capture_output=True)
+        rf = subprocess.run(["yosys", "-p", f"read_verilog -sv {rtl_u} {rtl_f}; synth -top FrameSocThesisMpw; stat"], env=env, check=True, text=True, capture_output=True)
+        mu = re.findall(r"(\d+)\s+cells\s*$", ru.stdout, re.M)
+        mf = re.findall(r"(\d+)\s+cells\s*$", rf.stdout, re.M)
+        cells_u = int(mu[-1]) if mu else None
+        cells_f = int(mf[-1]) if mf else None
+    u_vvp = tmp / f"{repo}_thesis_unit.vvp"
+    f_vvp = tmp / f"{repo}_thesis_frame.vvp"
+    subprocess.run(["iverilog", "-g2012", "-o", str(u_vvp), str(rtl_u), str(tb_u)], env=env, check=True)
+    uo = subprocess.run(["vvp", str(u_vvp)], env=env, check=True, text=True, capture_output=True).stdout
+    assert "PASS SocThesisMpwTb" in uo, uo
+    subprocess.run(["iverilog", "-g2012", "-o", str(f_vvp), str(rtl_u), str(rtl_f), str(tb_f)], env=env, check=True)
+    fo = subprocess.run(["vvp", str(f_vvp)], env=env, check=True, text=True, capture_output=True).stdout
+    assert "PASS FrameSocThesisMpwTb" in fo, fo
+    mut = None
+    if do_mut:
+        mut_f = tmp / "FrameSocThesisMpw_mut.sv"
+        orig = rtl_f.read_text(encoding="utf-8")
+        target = "assign io_oe = rst_n ? 66'h3_FFFF_FFFF_FFFF_FFFF : 66'd0;"
+        assert target in orig
+        mut_f.write_text(orig.replace(target, "assign io_oe = rst_n ? 66'h3_FFFF_FFFF_FFFF_FFFF : 66'd1;", 1), encoding="utf-8")
+        mvvp = tmp / "thesis_frame_mut.vvp"
+        subprocess.run(["iverilog", "-g2012", "-o", str(mvvp), str(rtl_u), str(mut_f), str(tb_f)], env=env, check=True)
+        r = subprocess.run(["vvp", str(mvvp)], env=env, text=True, capture_output=True)
+        assert r.returncode != 0 and "Frame reset io_oe nonzero" in (r.stdout + r.stderr), f"Thesis mutation survived: {r.returncode} {r.stdout}"
+        mut = "Frame reset io_oe nonzero"
+    return {"cells_thesis": cells_u, "cells_thesis_frame": cells_f, "unit_tb": "PASS", "frame_tb": "PASS"}, mut
+
+
 def main() -> int:
     env = _tool_env()
     summary = {}
@@ -152,8 +209,18 @@ def main() -> int:
                 mut_caught = _run_negative_mutation(pkg_dir, tmp, env)
             summary[repo] = {"pdk": spec["pdk_id"], "sso": sso, **sim}
             print(f"[MPW-3PDK] {repo} ({spec['pdk_id']}): cells={sim['cells_mpw']}/{sim['cells_frame']} unit=PASS frame=PASS", flush=True)
-    print(json.dumps({"mpw_3pdk": summary, "negative_mutation_caught": mut_caught}, indent=2))
-    print("MPW_3PDK_ALL_PASS (3/3)")
+        thesis_summary = {}
+        thesis_mut = None
+        for repo, spec in PDK_SPECS.items():
+            tdir = _find_repo(repo) / "designs/soc_thesis"
+            assert tdir.is_dir(), f"Missing {tdir}"
+            ts, tm = _check_thesis_pkg(tdir, spec, tmp, env, repo, thesis_mut is None)
+            if tm is not None:
+                thesis_mut = tm
+            thesis_summary[repo] = {"pdk": spec["pdk_id"], **ts}
+            print(f"[THESIS-3PDK] {repo} ({spec['pdk_id']}): cells={ts['cells_thesis']}/{ts['cells_thesis_frame']} unit=PASS frame=PASS", flush=True)
+    print(json.dumps({"mpw_3pdk": summary, "negative_mutation_caught": mut_caught, "thesis_3pdk": thesis_summary, "thesis_mutation_caught": thesis_mut}, indent=2))
+    print("MPW_3PDK_ALL_PASS (3/3 + 3/3 thesis)")
     return 0
 
 

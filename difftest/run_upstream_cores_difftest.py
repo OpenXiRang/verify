@@ -112,6 +112,19 @@ def _run_upstream_smoke_against_spike(env: dict[str, str]) -> int:
             print((res.stdout + res.stderr)[-1000:], file=sys.stderr)
             raise RuntimeError(f"{core} smoke.sh failed")
         ran += 1
+    for core in UPSTREAM_SMOKE_CORES:
+        comp = REPOS / core / "htest/isa_compliance.sh"
+        if not comp.is_file():
+            print(f"[SKIP] {core}/htest/isa_compliance.sh missing")
+            continue
+        res = subprocess.run(["bash", str(comp)], cwd=REPOS / core, env=env, capture_output=True, text=True, timeout=360)
+        ok = res.returncode == 0 and "COMPLIANCE_PASS" in res.stdout
+        tail = " | ".join(ln.strip() for ln in res.stdout.strip().splitlines()[-2:])
+        print(f"[UPSTREAM-ISA]  {core:10s}: {'PASS' if ok else 'FAIL'} ({tail[:90]})", flush=True)
+        if not ok:
+            print((res.stdout + res.stderr)[-1000:], file=sys.stderr)
+            raise RuntimeError(f"{core} isa_compliance.sh failed")
+        ran += 1
     # Run hazard3 riscv-tests ISA suite if submodule initialized, else real Verilator FreeRTOS RTL boot
     h3_isa = REPOS / "hazard3/htest/isa.sh"
     h3_rt_isa = REPOS / "hazard3/third_party/hazard3/test/sim/riscv-tests/riscv-tests/isa"
