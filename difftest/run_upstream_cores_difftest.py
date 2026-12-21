@@ -98,6 +98,12 @@ def _run_upstream_smoke_against_spike(env: dict[str, str]) -> int:
         if not sh.is_file():
             print(f"[SKIP] {core}/htest/smoke.sh missing")
             continue
+        if core == "cva6":
+            cfg_dst = REPOS / "cva6/gen/cva6_config_pkg.sv"
+            if not cfg_dst.is_file():
+                cfg_src = REPOS / "cva6/third_party/cva6/core/include/cv64a6_imafdc_sv39_config_pkg.sv"
+                cfg_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(cfg_src, cfg_dst)
         res = subprocess.run(["bash", str(sh)], cwd=REPOS / core, env=env, capture_output=True, text=True, timeout=240)
         ok = res.returncode == 0 and ("PASS" in res.stdout or "43" in res.stdout or "ok" in res.stdout.lower())
         tail = " | ".join(ln.strip() for ln in res.stdout.strip().splitlines()[-2:])

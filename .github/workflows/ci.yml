@@ -500,6 +500,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             iverilog verilator yosys python3-pip python3-yaml \
+            gcc gcc-aarch64-linux-gnu gcc-loongarch64-linux-gnu \
             gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf \
             qemu-system-riscv qemu-system-arm qemu-system-mips qemu-system-x86 qemu-system-misc qemu-user \
             device-tree-compiler libboost-regex-dev libboost-system-dev
