@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Independent Python golden-model differential tests for key L4 domain IPs (crc, opi, cohdir, spi, sdhci, usb, pcie)."""
 from __future__ import annotations
+from pathlib import Path
 
 import os
 import pathlib
@@ -25,7 +26,7 @@ IP_TARGETS = [
 def _env() -> dict[str, str]:
     env = dict(os.environ)
     env.pop("GHCRTS", None)
-    extra = ["/home/heke/tools/bsc/bin", "/home/heke/tools/oss-cad-suite/bin", "/home/heke/xr/xirang/.venv/bin"]
+    extra = [str(Path.home() / p) for p in ("tools/bsc/bin", "tools/oss-cad-suite/bin", "xr/xirang/.venv/bin") if (Path.home() / p).is_dir()]
     env["PATH"] = ":".join(extra + [env.get("PATH", "")])
     return env
 

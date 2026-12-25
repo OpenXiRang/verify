@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """XR-DFT-001 / XR-VER-002 / XR-PWR-001: receipt parity + live DFT scan ATPG, SDF min/typ/max GLS, and UPF X-prop gate."""
 from __future__ import annotations
+from pathlib import Path
 
 import json
 import os
@@ -22,7 +23,7 @@ TARGETS = [
 
 def _tool_env() -> dict[str, str]:
     env = dict(os.environ)
-    extra = ["/home/heke/tools/oss-cad-suite/bin", "/home/heke/.local/bin"]
+    extra = [str(Path.home() / p) for p in ("tools/oss-cad-suite/bin", ".local/bin") if (Path.home() / p).is_dir()]
     env["PATH"] = ":".join(extra + [env.get("PATH", "")])
     return env
 

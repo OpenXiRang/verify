@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate uniform ECOS mpc-frame / MPW designs/soc_mcu/ packages across pdksky130, pdkihp130, and pdkics55."""
 from __future__ import annotations
+from pathlib import Path
 
 import json
 import os
@@ -29,7 +30,7 @@ def _find_repo(name: str) -> pathlib.Path:
 def _tool_env() -> dict[str, str]:
     env = dict(os.environ)
     env.pop("GHCRTS", None)
-    extra = ["/home/heke/tools/oss-cad-suite/bin", "/home/heke/tools/bsc/bin", "/home/heke/.local/bin"]
+    extra = [str(Path.home() / p) for p in ("tools/oss-cad-suite/bin", "tools/bsc/bin", ".local/bin") if (Path.home() / p).is_dir()]
     env["PATH"] = ":".join(extra + [env.get("PATH", "")])
     return env
 

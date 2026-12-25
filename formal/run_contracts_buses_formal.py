@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run all 17 repo-local SymbiYosys formal proofs across L1/L2 contracts and L3a/L3b buses/fabrics, plus 3 RED->GREEN mutations."""
 from __future__ import annotations
+from pathlib import Path
 
 import os
 import pathlib
@@ -61,7 +62,7 @@ MUTATIONS = [
 def _env() -> dict[str, str]:
     env = dict(os.environ)
     env.pop("GHCRTS", None)
-    extra = ["/home/heke/tools/oss-cad-suite/bin", "/home/heke/tools/bsc/bin", "/home/heke/xr/xirang/.venv/bin"]
+    extra = [str(Path.home() / p) for p in ("tools/oss-cad-suite/bin", "tools/bsc/bin", "xr/xirang/.venv/bin") if (Path.home() / p).is_dir()]
     env["PATH"] = ":".join(extra + [env.get("PATH", "")])
     return env
 
