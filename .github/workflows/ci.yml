@@ -125,6 +125,7 @@ jobs:
           set -euo pipefail
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
+          git clone --depth=1 https://github.com/OpenXiRang/shoumu.git ~/xr/shoumu
           for r in xrabi xrmath xrchan xrtrust xrphy amba rvcore aacore lacore mpcore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done

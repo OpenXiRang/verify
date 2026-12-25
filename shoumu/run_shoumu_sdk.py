@@ -69,13 +69,25 @@ def _mount_ws(repos_root: pathlib.Path, ws: pathlib.Path) -> list[pathlib.Path]:
 
 def _run(cmd: list[str], cwd: pathlib.Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     print("+", " ".join(cmd), flush=True)
-    return subprocess.run(cmd, cwd=cwd, env=env, check=True, text=True, capture_output=True)
+    try:
+        return subprocess.run(cmd, cwd=cwd, env=env, check=True, text=True, capture_output=True)
+    except subprocess.CalledProcessError as exc:
+        if exc.stdout:
+            print(exc.stdout, flush=True)
+        if exc.stderr:
+            print(exc.stderr, file=sys.stderr, flush=True)
+        raise
 
 
 def main() -> int:
     xirang_root = _find_xirang_root()
     repos_root = _find_repos_root()
-    pypath = ":".join(str(p) for p in sorted((xirang_root / "packages").glob("*/src")))
+    py_parts = [str(p) for p in sorted((xirang_root / "packages").glob("*/src"))]
+    for smu_cand in (pathlib.Path.home() / "xr/shoumu/src", repos_root / "shoumu/src"):
+        if (smu_cand / "shoumu/__init__.py").is_file():
+            py_parts.insert(0, str(smu_cand))
+            break
+    pypath = ":".join(py_parts)
     env = dict(os.environ)
     env["PYTHONPATH"] = f"{pypath}:{env['PYTHONPATH']}" if env.get("PYTHONPATH") else pypath
 
@@ -85,9 +97,9 @@ def main() -> int:
         bsc_dirs = _mount_ws(repos_root, ws)
 
         # 1. Inspect & unpack ShouMu bundle for soc-mcu via smu CLI
-        _run([sys.executable, "-m", "xirang.smu", "-p", str(ws), "info", "soc-mcu"], env=env)
+        _run([sys.executable, "-P", "-m", "xirang.smu", "-p", str(ws), "info", "soc-mcu"], env=env)
         unpack = tmp / "unpack"
-        _run([sys.executable, "-m", "xirang.smu", "-p", str(ws), "unpack", "soc-mcu", "-o", str(unpack)], env=env)
+        _run([sys.executable, "-P", "-m", "xirang.smu", "-p", str(ws), "unpack", "soc-mcu", "-o", str(unpack)], env=env)
         bsp = unpack / "soc_mcu_bsp"
         required = [
             "manifest.json", "include/soc.h", "include/soc_irqs.h",
@@ -100,19 +112,19 @@ def main() -> int:
             assert (bsp / rel).is_file(), f"Missing ShouMu artifact: {rel}"
 
         # 1b. Verify 16-backend smu CLI (backends, --all export, SVD->tock-registers convert, Zig/DTC)
-        bk_out = _run([sys.executable, "-m", "xirang.smu", "backends"], env=env).stdout
+        bk_out = _run([sys.executable, "-P", "-m", "xirang.smu", "backends"], env=env).stdout
         for req_b in ("tock-registers", "svd2rust", "register", "bounded_registers", "bitflags", "bytemuck",
                       "c-macros", "c-struct", "cpp-constexpr", "zig-mmio", "microzig-regz",
                       "svd", "dts", "zephyr-dts", "u-boot", "json-ir"):
             assert req_b in bk_out, f"Missing ShouMu backend in smu backends: {req_b}"
         all_dir = tmp / "all_backends"
-        _run([sys.executable, "-m", "xirang.smu", "-p", str(ws), "export", "soc-mcu", "--all", "--with-tests", "-o", str(all_dir)], env=env)
+        _run([sys.executable, "-P", "-m", "xirang.smu", "-p", str(ws), "export", "soc-mcu", "--all", "--with-tests", "-o", str(all_dir)], env=env)
         assert len(list(all_dir.iterdir())) >= 16, "Expected >=16 backend files from --all"
         _run(["zig", "ast-check", str(all_dir / "soc_mcu_zig_mmio.zig")], env=env)
         _run(["zig", "ast-check", str(all_dir / "soc_mcu_microzig_regz.zig")], env=env)
         _run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(tmp / "soc_all.dtb"), str(all_dir / "soc_mcu_dts.dts")], env=env)
         conv_rs = tmp / "roundtrip_tock.rs"
-        _run([sys.executable, "-m", "xirang.smu", "convert", str(all_dir / "soc_mcu_svd.svd"), "--from", "svd", "-b", "tock-registers", "-o", str(conv_rs)], env=env)
+        _run([sys.executable, "-P", "-m", "xirang.smu", "convert", str(all_dir / "soc_mcu_svd.svd"), "--from", "svd", "-b", "tock-registers", "-o", str(conv_rs)], env=env)
         assert "register_bitfields!" in conv_rs.read_text(encoding="utf-8")
 
         # 1c. Real-toolchain compile check for all 16 exported ShouMu backends
