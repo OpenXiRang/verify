@@ -499,7 +499,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            iverilog verilator yosys python3-pip python3-yaml \
+            iverilog verilator yosys python3-pip python3-yaml clang lld llvm \
             gcc gcc-aarch64-linux-gnu gcc-loongarch64-linux-gnu \
             gcc-riscv64-linux-gnu libc6-dev-riscv64-cross gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf \
             qemu-system-riscv qemu-system-arm qemu-system-mips qemu-system-x86 qemu-system-misc qemu-user \
@@ -547,4 +547,4 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/tools/spike/bin:$HOME/tools/bsc/bin:$PATH"
-          python3 run_all.py --profiles difftest_5isa,difftest_protocol_bus,difftest_ip,difftest_upstream_cores
+          python3 run_all.py --profiles difftest_5isa,difftest_5isa_smp,difftest_protocol_bus,difftest_ip,difftest_upstream_cores

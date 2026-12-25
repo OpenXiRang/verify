@@ -66,6 +66,7 @@ SUITES: dict[str, list[str]] = {
     "formal_contracts_buses": [sys.executable, str(ROOT / "formal/run_contracts_buses_formal.py")],
     "formal_commercial_cores": [sys.executable, str(ROOT / "formal/run_commercial_cores_formal.py")],
     "difftest_5isa": [sys.executable, str(ROOT / "difftest/run_all_5_isa_difftest.py")],
+    "difftest_5isa_smp": [sys.executable, str(ROOT / "difftest/run_5isa_coherent_smp.py")],
     "difftest_protocol_bus": [sys.executable, str(ROOT / "difftest/run_protocol_bus_difftest.py")],
     "difftest_ip": [sys.executable, str(ROOT / "difftest/run_ip_difftest.py")],
     "difftest_upstream_cores": [sys.executable, str(ROOT / "difftest/run_upstream_cores_difftest.py")],

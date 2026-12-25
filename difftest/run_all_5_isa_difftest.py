@@ -9,10 +9,15 @@ import sys
 REPOS = pathlib.Path.home() / "xr/repos"
 SUITES = [
     ("rvcore", "htest/rv64_superset_difftest.py"),
+    ("rvcore", "htest/rv64_coh_smode_boot.py"),
     ("aacore", "htest/chisel_difftest.py"),
+    ("aacore", "htest/c_kernel_ptw_difftest.py"),
     ("lacore", "htest/chisel_difftest.py"),
+    ("lacore", "htest/c_kernel_ptw_difftest.py"),
     ("mpcore", "htest/chisel_difftest.py"),
+    ("mpcore", "htest/c_kernel_ptw_difftest.py"),
     ("xxcore", "htest/chisel_difftest.py"),
+    ("xxcore", "htest/c_kernel_ptw_difftest.py"),
     ("aacore", "htest/sys_os_boot.py"),
     ("lacore", "htest/sys_os_boot.py"),
     ("mpcore", "htest/sys_os_boot.py"),
