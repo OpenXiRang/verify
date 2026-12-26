@@ -541,6 +541,8 @@ def run_pkg_sby_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bo
     sby_file = work / f"{name}.sby"
     if not sby_file.is_file():
         return (name, False, f"missing {sby_file.name}")
+    if not re.search(r"^\s*mode\s+prove\b", sby_file.read_text(encoding="utf-8"), re.M):
+        return (name, False, f"{sby_file.name} must use unbounded 'mode prove'")
     # Prefer installed z3 if present, otherwise switch to available solver
     if not shutil.which("z3", path=env["PATH"]) and solver != "z3":
         sby_txt = sby_file.read_text(encoding="utf-8")
@@ -564,6 +566,8 @@ def run_pkg_sby_p2_one(args: tuple[str, str, str, str, str, dict[str, str]]) -> 
         shutil.rmtree(work)
     shutil.copytree(src_formal, work)
     sby_file = work / sby_name
+    if not re.search(r"^\s*mode\s+prove\b", sby_file.read_text(encoding="utf-8"), re.M):
+        return (f"{pkg}/{sby_name}", False, f"{sby_name} must use unbounded 'mode prove'")
     if not shutil.which("z3", path=env["PATH"]) and solver != "z3":
         sby_txt = sby_file.read_text(encoding="utf-8")
         sby_file.write_text(sby_txt.replace("smtbmc z3", f"smtbmc {solver}"), encoding="utf-8", newline="\n")
@@ -609,7 +613,7 @@ def main() -> int:
             print(f"[formal-l4] {res[0]}: {'PASS' if res[1] else 'FAIL'} ({res[2]})", flush=True)
 
     fails = [r for r in results if not r[1]]
-    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS (56 flat + 5 non-flat + 10 pkg-sby + 4 dual-role IO, 4 mutated)", flush=True)
+    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS (56 flat + 5 non-flat + 10 pkg-sby + 6 dual-role IO, 4 mutated)", flush=True)
     if fails:
         for n, _, msg in fails:
             print(f"FAIL {n}: {msg}", file=sys.stderr)

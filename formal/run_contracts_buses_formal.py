@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run all 17 repo-local SymbiYosys formal proofs across L1/L2 contracts and L3a/L3b buses/fabrics, plus 3 RED->GREEN mutations."""
+"""Run all 18 repo-local unbounded SymbiYosys (mode prove) proofs across L1/L2 contracts and L3a/L3b buses/fabrics, plus 5 real DUT Verilog mutations."""
 from __future__ import annotations
 from pathlib import Path
 
@@ -51,11 +51,38 @@ TARGETS = [
     ("ucie", "formal/ucie.sby"),
 ]
 
-# 3 cross-layer real semantic mutations (L1/L2 contract, L3a bus, L3b fabric)
+# 5 cross-layer real compiled DUT Verilog mutations (L1 contract, L2 phy, L3a bus, L3b xbar & noc)
 MUTATIONS = [
-    ("xrphy/formal/serdes_adpma.sby", "serdes_adpma_props.sv", "assert(lock_out", "assert(!lock_out"),
-    ("amba/formal/amba.sby", "amba_props.sv", "shadow_word <= apply_strb(shadow_word, pwdata, pstrb);", "shadow_word <= 32'hDEAD_BEEF;"),
-    ("xbar/formal/xbar.sby", "xbar_props.sv", "exp_rd  <= sh0;", "exp_rd  <= sh1;"),
+    (
+        "xrabi/formal/xrabi.sby",
+        "build/mkXrabiFormalTop.v",
+        "(rvfiRdX0Data_rdAddr == 5'd0) ? 32'd0 : rvfiRdX0Data_rdVal ;",
+        "rvfiRdX0Data_rdVal ;",
+    ),
+    (
+        "xrphy/formal/xrphy.sby",
+        "build/mkXrphyFormalTop.v",
+        "assign dut_latchedEn$D_IN = en_e || en_scanEn ;",
+        "assign dut_latchedEn$D_IN = en_e ;",
+    ),
+    (
+        "amba/formal/amba.sby",
+        "build/mkAmbaFormalTop.v",
+        "assign apbSlverr = sl_rdataW$whas && apbReq_paddr != 8'd0 ;",
+        "assign apbSlverr = 1'd0 ;",
+    ),
+    (
+        "xbar/formal/xbar.sby",
+        "build/mkXbarFormalTop.v",
+        "assign hit0 = hit0_a < 8'd16 ;",
+        "assign hit0 = 1'd1 ;",
+    ),
+    (
+        "noc/formal/noc.sby",
+        "build/mkNocFormalTop.v",
+        "assign vcCohBase = 4'd4 ;",
+        "assign vcCohBase = 4'd0 ;",
+    ),
 ]
 
 
@@ -109,6 +136,28 @@ def _ensure_bsc_verilog(fdir: pathlib.Path, sby_path: pathlib.Path, work: pathli
             raise RuntimeError(f"bsc codegen failed for {sby_path} ({top}):\n{(res.stdout + res.stderr)[-1200:]}")
 
 
+def _copy_bsc_prims(sby_name: str, work: pathlib.Path, env: dict[str, str]) -> None:
+    bsc_bin = shutil.which("bsc", path=env["PATH"])
+    if bsc_bin and (work / "build").is_dir():
+        lib_v = pathlib.Path(bsc_bin).resolve().parent.parent / "lib/Verilog"
+        all_v = "\n".join(p.read_text(errors="ignore") for p in (work / "build").glob("*.v"))
+        sby_txt = (work / sby_name).read_text(encoding="utf-8")
+        extra_reads = []
+        extra_files = []
+        for prim in ("SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v", "Counter.v", "RegFile.v", "RegFileLoad.v", "BRAM1.v", "BRAM2.v"):
+            mod = prim[:-2]
+            if (re.search(rf"\b{mod}\b", all_v) or prim in sby_txt) and (lib_v / prim).is_file():
+                if not (work / "build" / prim).is_file():
+                    shutil.copy2(lib_v / prim, work / "build" / prim)
+                if prim not in sby_txt:
+                    extra_reads.append(f"read -formal build/{prim}")
+                    extra_files.append(f"build/{prim}")
+        if extra_reads:
+            sby_txt = sby_txt.replace("[script]\n", "[script]\n" + "\n".join(extra_reads) + "\n", 1)
+            sby_txt = sby_txt.replace("[files]\n", "[files]\n" + "\n".join(extra_files) + "\n", 1)
+            (work / sby_name).write_text(sby_txt, encoding="utf-8", newline="\n")
+
+
 def _copy_formal_dir(fdir: pathlib.Path, work: pathlib.Path) -> None:
     for item in fdir.iterdir():
         if item.is_file() and item.suffix in (".sby", ".sv", ".v", ".bsv", ".bs"):
@@ -122,38 +171,21 @@ def _copy_formal_dir(fdir: pathlib.Path, work: pathlib.Path) -> None:
 def _run_sby_one(repo: str, rel_sby: str, env: dict[str, str]) -> tuple[bool, str]:
     sby_src = REPOS / repo / rel_sby
     if not sby_src.is_file():
-        return False, f"MISSING {sby_src}"
+        return False, f"missing {sby_src}"
+    if not re.search(r"^\s*mode\s+prove\b", sby_src.read_text(encoding="utf-8"), re.M):
+        return False, f"{repo}/{rel_sby} must use unbounded 'mode prove'"
     fdir = sby_src.parent
     with tempfile.TemporaryDirectory(prefix=f"xr_cb_{repo}_") as td:
         work = pathlib.Path(td)
         _copy_formal_dir(fdir, work)
         _ensure_bsc_verilog(fdir, sby_src, work, env)
-        # Copy BSC Verilog primitives if referenced
-        bsc_bin = shutil.which("bsc", path=env["PATH"])
-        if bsc_bin and (work / "build").is_dir():
-            lib_v = pathlib.Path(bsc_bin).resolve().parent.parent / "lib/Verilog"
-            all_v = "\n".join(p.read_text(errors="ignore") for p in (work / "build").glob("*.v"))
-            sby_txt = (work / sby_src.name).read_text(encoding="utf-8")
-            extra_reads = []
-            extra_files = []
-            for prim in ("SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v", "Counter.v", "RegFile.v", "RegFileLoad.v", "BRAM1.v", "BRAM2.v"):
-                mod = prim[:-2]
-                if (re.search(rf"\b{mod}\b", all_v) or prim in sby_txt) and (lib_v / prim).is_file():
-                    if not (work / "build" / prim).is_file():
-                        shutil.copy2(lib_v / prim, work / "build" / prim)
-                    if prim not in sby_txt:
-                        extra_reads.append(f"read -formal build/{prim}")
-                        extra_files.append(f"build/{prim}")
-            if extra_reads:
-                sby_txt = sby_txt.replace("[script]\n", "[script]\n" + "\n".join(extra_reads) + "\n", 1)
-                sby_txt = sby_txt.replace("[files]\n", "[files]\n" + "\n".join(extra_files) + "\n", 1)
-                (work / sby_src.name).write_text(sby_txt, encoding="utf-8")
+        _copy_bsc_prims(sby_src.name, work, env)
         res = subprocess.run(["sby", "-f", sby_src.name], cwd=work, env=env, capture_output=True, text=True, timeout=240)
         ok = res.returncode == 0 and "DONE (PASS" in res.stdout
         return ok, (res.stdout + res.stderr)[-1200:]
 
 
-def _run_mutation(repo_sby: str, prop_file: str, old: str, new: str, env: dict[str, str]) -> str:
+def _run_mutation(repo_sby: str, rtl_file: str, old: str, new: str, env: dict[str, str]) -> str:
     repo, rel = repo_sby.split("/", 1)
     sby_src = REPOS / repo / rel
     fdir = sby_src.parent
@@ -161,19 +193,17 @@ def _run_mutation(repo_sby: str, prop_file: str, old: str, new: str, env: dict[s
         work = pathlib.Path(td)
         _copy_formal_dir(fdir, work)
         _ensure_bsc_verilog(fdir, sby_src, work, env)
-        pf = work / prop_file
-        txt = pf.read_text(encoding="utf-8")
-        if old not in txt:
-            # Fallback to first assert( in file
-            old = "assert("
-            new = "assert(0 && "
-            assert old in txt, f"No assert found in {pf}"
-        pf.write_text(txt.replace(old, new, 1), encoding="utf-8")
+        _copy_bsc_prims(sby_src.name, work, env)
+        target = work / rtl_file
+        assert target.is_file(), f"Missing compiled DUT RTL {target}"
+        txt = target.read_text(encoding="utf-8")
+        assert old in txt, f"DUT RTL mutation pattern not found in {repo_sby} -> {rtl_file}"
+        target.write_text(txt.replace(old, new, 1), encoding="utf-8", newline="\n")
         res = subprocess.run(["sby", "-f", sby_src.name], cwd=work, env=env, capture_output=True, text=True, timeout=180)
         assert res.returncode != 0 and ("FAIL" in res.stdout or "ERROR" in res.stdout), (
-            f"MUTATION SURVIVED for {repo_sby}: rc={res.returncode}\n{res.stdout[-600:]}"
+            f"MUTATION SURVIVED for {repo_sby} ({rtl_file}): rc={res.returncode}\n{res.stdout[-600:]}"
         )
-        return f"KILLED(rc={res.returncode})"
+        return f"KILLED(rc={res.returncode}, dut={rtl_file})"
 
 
 def main() -> int:
@@ -188,8 +218,8 @@ def main() -> int:
             print(tail, file=sys.stderr)
             return 1
         passed += 1
-    for repo_sby, prop, old, new in MUTATIONS:
-        verdict = _run_mutation(repo_sby, prop, old, new, env)
+    for repo_sby, rtl_file, old, new in MUTATIONS:
+        verdict = _run_mutation(repo_sby, rtl_file, old, new, env)
         print(f"[CB-MUTATE] {repo_sby}: {verdict}", flush=True)
     print(f"CONTRACTS_BUSES_FORMAL_PASS ({passed}/{len(TARGETS)}, mutations={len(MUTATIONS)}/{len(MUTATIONS)})", flush=True)
     return 0
