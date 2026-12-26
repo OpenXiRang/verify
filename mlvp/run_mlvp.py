@@ -187,6 +187,43 @@ def main() -> int:
         fsts = list(work.rglob("*.fst"))
         assert fsts and fsts[0].stat().st_size > 0, "wave.fst missing or empty"
 
+        # Real RTL datapath mutation kill (corrupt XOR op -> OR op, re-export via picker, verify toffee pytest FAILS)
+        mut_work = work / "mut"
+        mut_work.mkdir()
+        mut_rtl = mut_work / "xr_alu_dut.v"
+        needle = "2'd3: y <= a ^ b;"
+        assert needle in ALU_V, "MLVP mutation anchor missing"
+        mut_rtl.write_text(ALU_V.replace(needle, "2'd3: y <= a | b;", 1), encoding="utf-8")
+        run(
+            [
+                picker,
+                "export",
+                str(mut_rtl),
+                "--sname",
+                "xr_alu_dut",
+                "--tname",
+                "xr_alu_dut",
+                "--lang",
+                "python",
+                "--sim",
+                "verilator",
+                "--tdir",
+                str(mut_work / "picker_out_alu"),
+                "--autobuild",
+                "true",
+            ],
+            mut_work,
+        )
+        (mut_work / "test_alu.py").write_text(TEST_ALU_PY, encoding="utf-8")
+        mres = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "test_alu.py"],
+            cwd=mut_work, capture_output=True, text=True, timeout=180,
+        )
+        assert mres.returncode != 0 and "FAILED" in (mres.stdout + mres.stderr), (
+            f"MLVP DUT RTL mutation (XOR->OR) survived! rc={mres.returncode}\n{mres.stdout}\n{mres.stderr}"
+        )
+        print(f"mlvp: DUT RTL mutation (XOR->OR) KILLED by picker+toffee (rc={mres.returncode})", flush=True)
+
         if shutil.which("ucagent") or in_ci:
             run([sys.executable, "-c", "import ucagent; print('UCAgent:', ucagent.__file__)"], work)
 

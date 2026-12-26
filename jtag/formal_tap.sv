@@ -43,13 +43,11 @@ module formal_tap (
     if (!rst_n) begin
       f_rst_cnt <= f_rst_cnt + 2'd1;
     end else begin
-      if (f_rst_cnt == 2'd2) begin
-        assert (!core_haltreq);
-        assert (!core_resumereq);
-        assert (!core_ndmreset);
-        assert (!core_regs_valid);
-        assert (!core_mem_valid);
-      end
+      assert (!core_haltreq);
+      assert (!core_resumereq);
+      assert (!core_ndmreset);
+      assert (!core_regs_valid);
+      assert (!core_mem_valid);
     end
   end
 endmodule

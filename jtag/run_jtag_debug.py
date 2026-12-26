@@ -249,23 +249,40 @@ echo "HAZARD3_GDB_READY"
 
 
 def _test_tap_formal(xr_repos: pathlib.Path, env: dict[str, str], solver: str) -> None:
-    print("\n=== [JTAG-C] Formal SymbiYosys BMC of rvdbg/Tap.bs ===", flush=True)
+    print("\n=== [JTAG-C] Formal SymbiYosys Unbounded Prove + Mutant Kill of rvdbg/Tap.bs ===", flush=True)
     work = BUILD / "formal_tap"
     rtl_dir = work / "rtl"
     rtl_files = _emit_rvdbg_rtl(xr_repos, env, rtl_dir)
     shutil.copyfile(JDIR / "formal_tap.sv", work / "formal_tap.sv")
+    prims = [f for f in rtl_files if f in ("SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v", "Counter.v")]
+    gens = [f for f in rtl_files if f not in prims]
+    ordered = prims + gens
+    read_cmds = [f"read -formal {p}" for p in prims]
+    read_cmds += [f"read -formal -DBSV_NO_INITIAL_BLOCKS {g}" for g in gens]
+    read_cmds.append("read -formal formal_tap.sv")
     sby_txt = (
-        "[tasks]\nbmc\n\n[options]\nbmc: mode bmc\nbmc: depth 20\n\n"
-        f"[engines]\nsmtbmc {solver}\n\n[script]\n"
-        + "read -formal " + " ".join(rtl_files) + " formal_tap.sv\n"
-        + "prep -top formal_tap\n\n[files]\n"
-        + "\n".join(f"rtl/{f}" for f in rtl_files)
-        + "\nformal_tap.sv\n"
+        "[options]\nmode prove\n\n"
+        "[engines]\nabc pdr\n\n"
+        "[script]\n" + "\n".join(read_cmds) + "\nprep -top formal_tap\n\n"
+        "[files]\n" + "\n".join(f"rtl/{f}" for f in ordered) + "\nformal_tap.sv\n"
     )
     (work / "check.sby").write_text(sby_txt, encoding="utf-8", newline="\n")
     out = _run(["sby", "-f", "check.sby"], cwd=work, env=env)
     assert "DONE (PASS" in out, f"sby formal_tap failed:\n{out}"
-    print("[FORMAL-TAP] SymbiYosys BMC depth=20 PASS", flush=True)
+
+    # Real compiled DUT Verilog mutation kill on mkRvdbgJtagTop.v
+    top_v = rtl_dir / "mkRvdbgJtagTop.v"
+    orig_v = top_v.read_text(encoding="utf-8")
+    mut_v, nsubs = re.subn(r"assign\s+core_haltreq\s*=\s*.*?;", "assign core_haltreq = 1'b1 ;", orig_v, count=1, flags=re.S)
+    assert nsubs == 1 and mut_v != orig_v, f"Mutation anchor not found in {top_v}"
+    top_v.write_text(mut_v, encoding="utf-8", newline="\n")
+    try:
+        mres = subprocess.run(["sby", "-f", "check.sby"], cwd=work, env=env, capture_output=True, text=True, timeout=180)
+        killed = mres.returncode != 0 and ("DONE (FAIL" in mres.stdout or "Status: FAILED" in mres.stdout)
+        assert killed, f"formal_tap DUT mutation survived (rc={mres.returncode}):\n{mres.stdout[-1000:]}"
+    finally:
+        top_v.write_text(orig_v, encoding="utf-8", newline="\n")
+    print("[FORMAL-TAP] SymbiYosys unbounded mode prove (abc pdr) PASS + MUTANT KILLED", flush=True)
 
 
 def main() -> int:
