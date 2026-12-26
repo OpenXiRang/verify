@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run SymbiYosys formal proofs across ipcoh and all 5 commercial-grade ISA cores."""
+"""Run unbounded SymbiYosys (mode prove) + 5-core real RTL mutation kills across ipcoh and all 5 ISA cores."""
 from __future__ import annotations
 
 import os
@@ -7,6 +7,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 REPOS = pathlib.Path.home() / "xr/repos"
 TARGETS = [
@@ -18,6 +19,49 @@ TARGETS = [
     ("xxcore", "formal", "xxcore.sby"),
 ]
 
+MUTANTS = [
+    (
+        "rvcore",
+        "formal/superset",
+        "rvcore_superset.sby",
+        "rtl/RvSupersetCore.sv",
+        "assign io_cfiCause = ((ssMismatch || lpMismatch) ? 6'h12 : 6'h0);",
+        "assign io_cfiCause = 6'h0;",
+    ),
+    (
+        "aacore",
+        "formal",
+        "aacore.sby",
+        "rtl/AaCoreTile.sv",
+        "  assign io_ptwValid = st == 2'h1;",
+        "  assign io_ptwValid = 1'b1;",
+    ),
+    (
+        "lacore",
+        "formal",
+        "lacore.sby",
+        "rtl/LaCoreTile.sv",
+        "  assign io_ptwValid = st == 2'h1;",
+        "  assign io_ptwValid = 1'b1;",
+    ),
+    (
+        "mpcore",
+        "formal",
+        "mpcore.sby",
+        "rtl/MpCoreTile.sv",
+        "  assign io_ptwValid = st == 2'h1;",
+        "  assign io_ptwValid = 1'b1;",
+    ),
+    (
+        "xxcore",
+        "formal",
+        "xxcore.sby",
+        "rtl/XxCoreTile.sv",
+        "  assign io_ptwValid = st == 2'h1;",
+        "  assign io_ptwValid = 1'b1;",
+    ),
+]
+
 
 def main() -> int:
     env = os.environ.copy()
@@ -27,12 +71,18 @@ def main() -> int:
     if not shutil.which("sby", path=env["PATH"]):
         print("MISSING sby", file=sys.stderr)
         return 1
+
     ran = 0
     for repo, sub, sby_name in TARGETS:
         fdir = REPOS / repo / sub
-        if not (fdir / sby_name).is_file():
+        sby_path = fdir / sby_name
+        if not sby_path.is_file():
             print(f"[SKIP] {repo}/{sub}/{sby_name} not present locally")
             continue
+        sby_txt = sby_path.read_text(encoding="utf-8")
+        if "mode prove" not in sby_txt:
+            print(f"[FORMAL] {repo}/{sby_name}: FAIL (must use unbounded 'mode prove')", file=sys.stderr)
+            return 1
         cleanup_dir = None
         if repo == "ipcoh" and not (fdir / "build/mkCohdirFormalTop.v").is_file():
             bsc_bin = pathlib.Path.home() / "tools/bsc/bin"
@@ -55,21 +105,58 @@ def main() -> int:
                 print(f"[FORMAL] ipcoh bsc codegen FAIL: {(br.stdout + br.stderr)[-600:]}")
                 shutil.rmtree(cleanup_dir, ignore_errors=True)
                 return 1
-        wd = pathlib.Path("/tmp") / f"verify_sby_{repo}"
+        wd = pathlib.Path(tempfile.gettempdir()) / f"verify_sby_{repo}"
         if wd.exists():
             shutil.rmtree(wd)
-        res = subprocess.run(["sby", "-d", str(wd), "-f", sby_name], cwd=fdir, env=env, capture_output=True, text=True, timeout=300)
-        shutil.rmtree(wd, ignore_errors=True)
-        if cleanup_dir is not None:
-            shutil.rmtree(cleanup_dir, ignore_errors=True)
+        try:
+            res = subprocess.run(["sby", "-d", str(wd), "-f", sby_name], cwd=fdir, env=env, capture_output=True, text=True, timeout=300)
+        finally:
+            shutil.rmtree(wd, ignore_errors=True)
+            if cleanup_dir is not None:
+                shutil.rmtree(cleanup_dir, ignore_errors=True)
         ok = res.returncode == 0 and "PASS" in (res.stdout + res.stderr)
-        print(f"[FORMAL] {repo}/{sby_name}: rc={res.returncode} pass={ok}", flush=True)
+        print(f"[PROVE] {repo}/{sby_name}: rc={res.returncode} pass={ok}", flush=True)
         if not ok:
             print((res.stdout + res.stderr)[-800:])
             return 1
         ran += 1
+
     assert ran > 0, "No formal targets found"
-    print(f"COMMERCIAL_CORES_FORMAL_ALL_PASS ({ran}/{len(TARGETS)})", flush=True)
+
+    killed = 0
+    expected = 0
+    for repo, sub, sby_name, rtl_rel, old, new in MUTANTS:
+        repo_dir = REPOS / repo
+        if not (repo_dir / sub / sby_name).is_file():
+            print(f"[SKIP MUTANT] {repo} not present locally")
+            continue
+        expected += 1
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"verify_mut_{repo}_"))
+        wd = pathlib.Path(tempfile.gettempdir()) / f"verify_sby_mut_{repo}"
+        try:
+            shutil.copytree(repo_dir / "formal", tmp / "formal")
+            shutil.copytree(repo_dir / "rtl", tmp / "rtl")
+            target = tmp / rtl_rel
+            src = target.read_text(encoding="utf-8")
+            assert old in src, f"Mutant {repo}: pattern not found in {rtl_rel}"
+            target.write_text(src.replace(old, new, 1), encoding="utf-8", newline="\n")
+            if wd.exists():
+                shutil.rmtree(wd)
+            mres = subprocess.run(
+                ["sby", "-d", str(wd), "-f", sby_name],
+                cwd=tmp / sub, env=env, capture_output=True, text=True, timeout=180,
+            )
+            if mres.returncode == 0:
+                print(f"[MUTANT SURVIVED] {repo}/{rtl_rel} unexpectedly passed!", file=sys.stderr)
+                return 1
+            print(f"[MUTANT KILLED] {repo}/{rtl_rel}: rc={mres.returncode}", flush=True)
+            killed += 1
+        finally:
+            shutil.rmtree(wd, ignore_errors=True)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    assert killed == expected and expected > 0, f"Expected {expected} mutant kills, got {killed}"
+    print(f"COMMERCIAL_CORES_FORMAL_ALL_PASS ({ran}/{len(TARGETS)} prove, {killed}/{expected} mutants killed)", flush=True)
     return 0
 
 
