@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run SymbiYosys BMC formal safety checks on the OpenXiRang unified NoC framework."""
+"""Run SymbiYosys unbounded formal prove & real DUT RTL mutation-kill checks on the OpenXiRang unified NoC framework."""
 import argparse
 import pathlib
 import re
@@ -678,6 +678,9 @@ def run_target(
     bsv_src: str,
     bsv_mod: str,
     sv_src: str,
+    engine_mode: str,
+    mut_pattern: str,
+    mut_replacement: str,
     env: dict[str, str],
     xr_repos: pathlib.Path,
     bsc_lib: pathlib.Path,
@@ -696,7 +699,6 @@ def run_target(
     bsv_path.write_text(bsv_src, encoding="utf-8", newline="\n")
 
     bsc_path = ":".join([
-        str(ip_dir),
         str(xr_repos / "noc" / "hwsrc"),
         str(xr_repos / "xrabi" / "hwsrc"),
         str(xr_repos / "xrmath" / "hwsrc"),
@@ -722,28 +724,58 @@ def run_target(
     for mod in sorted(needed):
         shutil.copy2(bsc_lib / f"{mod}.v", rtl_dir / f"{mod}.v")
 
-    rtl_files = sorted(p.name for p in rtl_dir.glob("*.v"))
-    assert rtl_files, f"No Verilog emitted for {name}"
+    gen_files = sorted(p.name for p in rtl_dir.glob("*.v") if p.stem not in needed)
+    prim_files = sorted(f"{m}.v" for m in needed)
+    assert gen_files, f"No Verilog emitted for {name}"
 
     sv_name = f"formal_{name}.sv"
     (ip_dir / sv_name).write_text(sv_src, encoding="utf-8", newline="\n")
 
-    read_list = " ".join(rtl_files) + f" {sv_name}"
-    file_list = "\n".join(str(rtl_dir / f) for f in rtl_files) + f"\n{ip_dir / sv_name}"
+    read_cmds = []
+    for pf in prim_files:
+        read_cmds.append(f"read -formal {pf}")
+    for gf in gen_files:
+        read_cmds.append(f"read -formal -DBSV_NO_INITIAL_BLOCKS {gf}")
+    read_cmds.append(f"read -formal {sv_name}")
+
+    all_rtl = prim_files + gen_files
+    file_list = "\n".join(str(rtl_dir / f) for f in all_rtl) + f"\n{ip_dir / sv_name}"
+
+    if engine_mode == "pdr":
+        opt_blk = "[options]\nmode prove\n"
+        eng_blk = "[engines]\nabc pdr\n"
+        eng_desc = "abc pdr"
+    else:
+        opt_blk = f"[options]\nmode prove\ndepth {depth}\n"
+        eng_blk = f"[engines]\nsmtbmc {solver}\n"
+        eng_desc = f"smtbmc {solver}"
+
     sby_txt = (
-        f"[options]\nmode bmc\ndepth {depth}\n\n"
-        f"[engines]\nsmtbmc {solver}\n\n"
-        f"[script]\nread -formal -DBSV_NO_INITIAL_BLOCKS {read_list}\n"
-        f"prep -top formal_{name}\n\n"
+        f"{opt_blk}\n"
+        f"{eng_blk}\n"
+        f"[script]\n" + "\n".join(read_cmds) + f"\nprep -top formal_{name}\n\n"
         f"[files]\n{file_list}\n"
     )
     sby_path = ip_dir / f"{name}.sby"
     sby_path.write_text(sby_txt, encoding="utf-8", newline="\n")
 
-    res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True)
+    res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=240)
     if res.returncode != 0 or "DONE (PASS" not in res.stdout:
-        raise RuntimeError(f"Formal check failed for {name}:\n{res.stdout}\n{res.stderr}")
-    print(f"[FORMAL_NOC] {name}: PASS (depth={depth}, {solver})", flush=True)
+        raise RuntimeError(f"Formal prove failed for {name}:\n{res.stdout}\n{res.stderr}")
+
+    # Real compiled DUT Verilog mutation kill
+    dut_v = rtl_dir / f"{bsv_mod}.v"
+    orig_v = dut_v.read_text(encoding="utf-8")
+    mut_v, nsubs = re.subn(mut_pattern, mut_replacement, orig_v, count=1, flags=re.S)
+    assert nsubs == 1 and mut_v != orig_v, f"DUT RTL mutation pattern not matched in {dut_v}"
+    dut_v.write_text(mut_v, encoding="utf-8", newline="\n")
+
+    mres = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=180)
+    dut_v.write_text(orig_v, encoding="utf-8", newline="\n")
+    killed = mres.returncode != 0 and ("DONE (FAIL" in mres.stdout or "Status: FAILED" in mres.stdout)
+    if not killed:
+        raise RuntimeError(f"MUTATION SURVIVED for {name} (rc={mres.returncode}):\n{mres.stdout[-1200:]}")
+    print(f"[FORMAL_NOC] {name}: PASS (mode prove, {eng_desc}) + MUTANT KILLED", flush=True)
 
 
 def main() -> int:
@@ -756,18 +788,34 @@ def main() -> int:
     solver = "bitwuzla" if shutil.which("bitwuzla", path=env["PATH"]) else "z3"
 
     specs = (
-        ("noc_arb",      "FormalNocArb.bsv",    ARB_BSV,    "mkFormalNocArb",    ARB_SV,      20),
-        ("noc_route",    "FormalNocRoute.bsv",  ROUTE_BSV,  "mkFormalNocRoute",  ROUTE_SV,    12),
-        ("noc_credit",   "FormalNocRouter.bsv", ROUTER_BSV, "mkFormalNocRouter", CREDIT_SV,   20),
-        ("noc_wormhole", "FormalNocRouter.bsv", ROUTER_BSV, "mkFormalNocRouter", WORMHOLE_SV, 20),
+        (
+            "noc_arb", "FormalNocArb.bsv", ARB_BSV, "mkFormalNocArb", ARB_SV,
+            "smt", r"assign\s+qos_gnt\s*=\s*.*?;", "assign qos_gnt = 5'b11111 ;", 20,
+        ),
+        (
+            "noc_route", "FormalNocRoute.bsv", ROUTE_BSV, "mkFormalNocRoute", ROUTE_SV,
+            "pdr", r"assign\s+mesh_turn_ok\s*=\s*.*?;", "assign mesh_turn_ok = 1'd0 ;", 12,
+        ),
+        (
+            "noc_credit", "FormalNocRouter.bsv", ROUTER_BSV, "mkFormalNocRouter", CREDIT_SV,
+            "pdr", r"assign\s+out2_v\s*=\s*.*?;", "assign out2_v = 1'b1 ;", 20,
+        ),
+        (
+            "noc_wormhole", "FormalNocRouter.bsv", ROUTER_BSV, "mkFormalNocRouter", WORMHOLE_SV,
+            "pdr", r"assign\s+out3_vc\s*=\s*.*?;", "assign out3_vc = 4'd1 ;", 20,
+        ),
     )
     selected = tuple(s for s in specs if not args.only or s[0] == args.only)
     if not selected:
         raise SystemExit(f"Unknown target: {args.only}")
 
-    for name, bsv_name, bsv_src, bsv_mod, sv_src, depth in selected:
-        run_target(name, bsv_name, bsv_src, bsv_mod, sv_src, env, xr_repos, bsc_lib, solver, depth)
-    print(f"ALL_NOC_FORMAL_PASS ({len(selected)}/{len(selected)})", flush=True)
+    for name, bsv_name, bsv_src, bsv_mod, sv_src, eng_mode, mpat, mrep, depth in selected:
+        run_target(
+            name, bsv_name, bsv_src, bsv_mod, sv_src, eng_mode, mpat, mrep,
+            env, xr_repos, bsc_lib, solver, depth,
+        )
+    n = len(selected)
+    print(f"ALL_NOC_FORMAL_PASS ({n}/{n} prove, {n}/{n} mutants killed)", flush=True)
     return 0
 
 

@@ -234,54 +234,257 @@ endmodule
 
 def render_alt_bus_sv(name: str, dut_mod: str, ports: dict[str, tuple[str, int]]) -> str:
     extra_inputs = []
-    extra_conns = []
+    wire_decls = []
+    conns = []
     for pname, (direction, w) in sorted(ports.items()):
         if pname in ("clk", "rst_n"):
             continue
+        rng = f"[{w - 1}:0] " if w > 1 else ""
         if direction == "input":
-            rng = f"[{w - 1}:0] " if w > 1 else ""
             extra_inputs.append(f"  input wire {rng}{pname}")
-            extra_conns.append(f"    .{pname}({pname})")
         else:
-            extra_conns.append(f"    .{pname}()")
+            wire_decls.append(f"  wire {rng}{pname};")
+        conns.append(f"    .{pname}({pname})")
     in_decl = (",\n" + ",\n".join(extra_inputs)) if extra_inputs else ""
-    conn_tail = (",\n" + ",\n".join(extra_conns)) if extra_conns else ""
+    wire_blk = ("\n".join(wire_decls) + "\n") if wire_decls else ""
+    conn_tail = (",\n" + ",\n".join(conns)) if conns else ""
+
     if name == "hwpe":
-        # OBI: req -> gnt within bounded cycles, no error on addr 0xFC
         return f"""`default_nettype none
-module formal_{name} (
+module formal_hwpe (
   input wire clk{in_decl}
 );
   reg [1:0] f_rst_cnt = 2'd0;
   wire rst_n = (f_rst_cnt == 2'd2);
+{wire_blk}
   {dut_mod} dut (
     .clk(clk),
     .rst_n(rst_n){conn_tail}
   );
+
+  reg f_prev_req = 1'b0;
+  reg f_irq_en   = 1'b0;
+
+  always @(*) begin
+    if (!rst_n) assume (!bus_req_i);
+  end
+
   always @(posedge clk) begin
-    if (!rst_n) f_rst_cnt <= f_rst_cnt + 2'd1;
-    else assert (rst_n == 1'b1);
+    if (!rst_n) begin
+      f_rst_cnt  <= f_rst_cnt + 2'd1;
+      f_prev_req <= 1'b0;
+      f_irq_en   <= 1'b0;
+    end else begin
+      assert (bus_gnt_o == 1'b1);
+      assert (bus_rvalid_o == f_prev_req);
+      if (!f_irq_en) assert (irq == 1'b0);
+      f_prev_req <= bus_req_i;
+      if (bus_req_i && bus_we_i && (bus_addr_i == 8'h00) && bus_be_i[0] && bus_wdata_i[1])
+        f_irq_en <= 1'b1;
+    end
   end
 endmodule
 """
-    # jesd204 (AvmmSlavePins) / sata (LiteCsrSlavePins)
+    if name == "jesd204":
+        return f"""`default_nettype none
+module formal_jesd204 (
+  input wire clk{in_decl}
+);
+  reg [1:0] f_rst_cnt = 2'd0;
+  wire rst_n = (f_rst_cnt == 2'd2);
+{wire_blk}
+  {dut_mod} dut (
+    .clk(clk),
+    .rst_n(rst_n){conn_tail}
+  );
+
+  reg f_prev_rd = 1'b0;
+  reg f_irq_en  = 1'b0;
+
+  always @(*) begin
+    assume (!(bus_read && bus_write));
+    if (!rst_n) assume (!bus_read && !bus_write);
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      f_rst_cnt <= f_rst_cnt + 2'd1;
+      f_prev_rd <= 1'b0;
+      f_irq_en  <= 1'b0;
+    end else begin
+      assert (bus_waitrequest == 1'b0);
+      assert (bus_readdatavalid == f_prev_rd);
+      if (!f_irq_en) assert (irq == 1'b0);
+      f_prev_rd <= bus_read;
+      if (bus_write && (bus_address == 8'h00) && bus_byteenable[0] && bus_writedata[1])
+        f_irq_en <= 1'b1;
+    end
+  end
+endmodule
+"""
+    # sata (LiteCsrSlavePins)
+    return f"""`default_nettype none
+module formal_sata (
+  input wire clk{in_decl}
+);
+  reg [1:0] f_rst_cnt = 2'd0;
+  wire rst_n = (f_rst_cnt == 2'd2);
+{wire_blk}
+  {dut_mod} dut (
+    .clk(clk),
+    .rst_n(rst_n){conn_tail}
+  );
+
+  reg f_irq_en = 1'b0;
+
+  always @(*) begin
+    assume (!(bus_we && bus_re));
+    if (!rst_n) assume (!bus_we && !bus_re);
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      f_rst_cnt <= f_rst_cnt + 2'd1;
+      f_irq_en  <= 1'b0;
+    end else begin
+      if (!bus_we && !bus_re) assert (bus_dat_r == 32'd0);
+      if (!f_irq_en) assert (irq == 1'b0);
+      if (bus_we && (bus_adr == 8'h00) && bus_dat_w[1])
+        f_irq_en <= 1'b1;
+    end
+  end
+endmodule
+"""
+
+
+def render_non_flat_sv(name: str, dut_mod: str, ports: dict[str, tuple[str, int]]) -> str:
+    extra_inputs = []
+    wire_decls = []
+    conns = []
+    for pname, (direction, w) in sorted(ports.items()):
+        if pname in ("clk", "rst_n"):
+            continue
+        rng = f"[{w - 1}:0] " if w > 1 else ""
+        if direction == "input":
+            extra_inputs.append(f"  input wire {rng}{pname}")
+        else:
+            wire_decls.append(f"  wire {rng}{pname};")
+        conns.append(f"    .{pname}({pname})")
+    in_decl = (",\n" + ",\n".join(extra_inputs)) if extra_inputs else ""
+    wire_blk = ("\n".join(wire_decls) + "\n") if wire_decls else ""
+    conn_tail = (",\n" + ",\n".join(conns)) if conns else ""
+
+    if name == "cache":
+        body = """  reg f_ever_req = 1'b0;
+
+  always @(*) begin
+    if (!rst_n) assume (!up_req_valid && !down_ready_r && !down_resp_v && !EN_regs_access);
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      f_rst_cnt  <= f_rst_cnt + 2'd1;
+      f_ever_req <= 1'b0;
+    end else begin
+      assert (RDY_regs_access == 1'b1);
+      assert (!(up_ready && down_valid));
+      if (!f_ever_req) begin
+        assert (!down_valid);
+        assert (!up_rspValid);
+      end
+      if (up_req_valid) f_ever_req <= 1'b1;
+    end
+  end"""
+    elif name == "cohdir":
+        body = """  always @(*) begin
+    assume (access_op <= 2'd2);
+    assume (sharersOf_setIdx == stateOf_setIdx);
+    if (!rst_n) assume (!EN_access);
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      f_rst_cnt <= f_rst_cnt + 2'd1;
+    end else begin
+      assert (RDY_access == 1'b1);
+      assert (swmrOk == 1'b1);
+      if (stateOf == 2'd0) assert (sharersOf == 4'd0);
+      if (stateOf >= 2'd2) assert ($countones(sharersOf) == 1);
+    end
+  end"""
+    elif name == "rvdbg":
+        body = """  reg f_ever_tck = 1'b0;
+
+  always @(*) begin
+    if (!rst_n) assume (!jtag_tck);
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      f_rst_cnt  <= f_rst_cnt + 2'd1;
+      f_ever_tck <= 1'b0;
+    end else begin
+      assert (!(core_regs_valid && core_mem_valid));
+      if (!f_ever_tck) begin
+        assert (!core_haltreq && !core_resumereq && !core_ndmreset);
+        assert (!core_regs_valid && !core_mem_valid && !jtag_tdo);
+      end
+      if (jtag_tck) f_ever_tck <= 1'b1;
+    end
+  end"""
+    elif name == "qmem":
+        body = """  reg f_ever_req = 1'b0;
+
+  always @(*) begin
+    if (!rst_n) assume (!mem_req_valid);
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      f_rst_cnt  <= f_rst_cnt + 2'd1;
+      f_ever_req <= 1'b0;
+    end else begin
+      assert (pins_cs_n != 2'b00);
+      assert (!(mem_ready && mem_rspValid));
+      if (!f_ever_req) assert (!mem_rspValid);
+      if (mem_req_valid) f_ever_req <= 1'b1;
+    end
+  end"""
+    else:  # spis
+        body = """  reg [2:0] f_csn_hi   = 3'b000;
+  reg       f_ever_sck = 1'b0;
+
+  always @(*) begin
+    if (!rst_n) assume (pins_cs_n && !pins_sck && !mgr_ready_r && !mgr_resp_v);
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      f_rst_cnt  <= f_rst_cnt + 2'd1;
+      f_csn_hi   <= 3'b000;
+      f_ever_sck <= 1'b0;
+    end else begin
+      if (f_csn_hi == 3'b111) assert (pins_miso_oe == 1'b0);
+      if (!f_ever_sck) assert (!mgr_valid);
+      f_csn_hi <= {f_csn_hi[1:0], pins_cs_n};
+      if (pins_sck) f_ever_sck <= 1'b1;
+    end
+  end"""
+
     return f"""`default_nettype none
 module formal_{name} (
   input wire clk{in_decl}
 );
   reg [1:0] f_rst_cnt = 2'd0;
   wire rst_n = (f_rst_cnt == 2'd2);
+{wire_blk}
   {dut_mod} dut (
     .clk(clk),
     .rst_n(rst_n){conn_tail}
   );
-  always @(posedge clk) begin
-    if (!rst_n) f_rst_cnt <= f_rst_cnt + 2'd1;
-    else assert (rst_n == 1'b1);
-  end
+{body}
 endmodule
 """
-
 
 def run_sby(ip_dir: pathlib.Path, sv_name: str, all_rtl: list[str], top: str, depth: int, solver: str, env: dict[str, str], suffix: str = "") -> subprocess.CompletedProcess:
     sby_name = f"check{suffix}.sby"
@@ -361,17 +564,20 @@ def _run_flat_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool
     if r.returncode != 0:
         return (name, False, f"sby failed rc={r.returncode}:\n{r.stdout[-400:]}\n{r.stderr[-400:]}")
 
-    if name in MUTATE_TARGETS:
+    if name in MUTATE_TARGETS or name == "hwpe":
         orig = top_v.read_text(encoding="utf-8")
-        mut = re.sub(r"assign\s+bus_prdata\s*=.*?;", "assign bus_prdata = 32'hDEAD_BEEF;", orig, count=1, flags=re.S)
+        if name == "hwpe":
+            mut = re.sub(r"assign\s+irq\s*=.*?;", "assign irq = 1'b1;", orig, count=1, flags=re.S)
+        else:
+            mut = re.sub(r"assign\s+bus_prdata\s*=.*?;", "assign bus_prdata = 32'hDEAD_BEEF;", orig, count=1, flags=re.S)
         assert mut != orig, f"Mutation anchor not found in {top_v}"
         top_v.write_text(mut, encoding="utf-8")
         rm = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env, suffix="_mut")
         top_v.write_text(orig, encoding="utf-8")
-        if rm.returncode == 0 or "DONE (FAIL" not in rm.stdout:
+        if rm.returncode == 0 or ("DONE (FAIL" not in rm.stdout and "Status: FAILED" not in rm.stdout):
             return (name, False, f"Mutation NOT caught for {name}!")
 
-    return (name, True, f"depth={depth}" + ("+mut" if name in MUTATE_TARGETS else ""))
+    return (name, True, f"depth={depth}" + ("+mut" if (name in MUTATE_TARGETS or name == "hwpe") else ""))
 
 
 def run_non_flat_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool, str]:
@@ -487,44 +693,23 @@ endpackage
     assert rtl_files, f"No Verilog emitted for {name}"
     all_rtl = copy_bsc_prims(rtl_dir, env, rtl_files)
     ports = parse_verilog_ports(rtl_dir / f"{dut_mod}.v", dut_mod)
+    top_v = rtl_dir / f"{dut_mod}.v"
     sv_name = f"formal_{name}.sv"
-    if False:
-        pass
-    else:
-        extra_inputs = []
-        extra_conns = []
-        for pname, (direction, w) in sorted(ports.items()):
-            if pname in ("clk", "rst_n"):
-                continue
-            if direction == "input":
-                rng = f"[{w - 1}:0] " if w > 1 else ""
-                extra_inputs.append(f"  input wire {rng}{pname}")
-                extra_conns.append(f"    .{pname}({pname})")
-            else:
-                extra_conns.append(f"    .{pname}()")
-        in_decl = (",\n" + ",\n".join(extra_inputs)) if extra_inputs else ""
-        conn_tail = (",\n" + ",\n".join(extra_conns)) if extra_conns else ""
-        sv = f"""`default_nettype none
-module formal_{name} (
-  input wire clk{in_decl}
-);
-  reg [1:0] f_rst_cnt = 2'd0;
-  wire rst_n = (f_rst_cnt == 2'd2);
-  {dut_mod} dut (
-    .clk(clk),
-    .rst_n(rst_n){conn_tail}
-  );
-  always @(posedge clk) begin
-    if (!rst_n) f_rst_cnt <= f_rst_cnt + 2'd1;
-    else assert (rst_n == 1'b1);
-  end
-endmodule
-"""
-        (ip_dir / sv_name).write_text(sv, encoding="utf-8", newline="\n")
+    (ip_dir / sv_name).write_text(render_non_flat_sv(name, dut_mod, ports), encoding="utf-8", newline="\n")
 
     r = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", 10, solver, env)
     if r.returncode != 0:
         return (name, False, f"sby failed rc={r.returncode}:\n{r.stdout[-400:]}\n{r.stderr[-400:]}")
+    if name == "qmem":
+        orig = top_v.read_text(encoding="utf-8")
+        mut = re.sub(r"assign\s+pins_cs_n\s*=.*?;", "assign pins_cs_n = 2'b00;", orig, count=1, flags=re.S)
+        assert mut != orig, f"Mutation anchor not found in {top_v}"
+        top_v.write_text(mut, encoding="utf-8", newline="\n")
+        rm = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", 10, solver, env, suffix="_mut")
+        top_v.write_text(orig, encoding="utf-8", newline="\n")
+        if rm.returncode == 0 or ("DONE (FAIL" not in rm.stdout and "Status: FAILED" not in rm.stdout):
+            return (name, False, f"qmem mutation survived! rc={rm.returncode}")
+        return (name, True, "non-flat depth=10+mut")
     return (name, True, "non-flat depth=10")
 
 
@@ -613,7 +798,7 @@ def main() -> int:
             print(f"[formal-l4] {res[0]}: {'PASS' if res[1] else 'FAIL'} ({res[2]})", flush=True)
 
     fails = [r for r in results if not r[1]]
-    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS (56 flat + 5 non-flat + 10 pkg-sby + 6 dual-role IO, 4 mutated)", flush=True)
+    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS (56 flat + 5 non-flat + 10 pkg-sby + 6 dual-role IO, 6 mutated)", flush=True)
     if fails:
         for n, _, msg in fails:
             print(f"FAIL {n}: {msg}", file=sys.stderr)

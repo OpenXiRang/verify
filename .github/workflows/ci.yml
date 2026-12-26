@@ -189,7 +189,7 @@ jobs:
           for r in xrabi xrmath xrchan xrtrust xrphy amba tilelink wishbone avalon obi xbar bridge noc busprobe ucie ipmem ipirq iptimer ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel ipmedia ipnet rvcore aacore lacore mpcore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
-      - name: Run SBY BMC formal verification suite
+      - name: Run SBY formal verification and mutation-kill suite
         run: |
           set -euo pipefail
           export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"

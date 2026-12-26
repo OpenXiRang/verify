@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run SymbiYosys BMC formal checks + real-netlist mutation on 12 L4 domain IPs."""
+"""Run SymbiYosys unbounded formal prove & real DUT RTL mutation-kill checks (run_domain_ip_formal.py)."""
 from __future__ import annotations
 
 import argparse
@@ -153,7 +153,7 @@ def run_one(spec: DomainFormalSpec, env: dict[str, str], xr_repos: pathlib.Path,
         shutil.rmtree(ip_dir)
     ip_dir.mkdir(parents=True)
 
-    with tempfile.TemporaryDirectory(prefix=f"ws-formal-dom-{spec.name}-") as td:
+    with tempfile.TemporaryDirectory(prefix=f"ws-formal-{spec.name}-") as td:
         ws = pathlib.Path(td)
         base_hwsrcs = link_v3_base(ws, xr_repos)
         pkg_dir = resolve_pkg_dir(xr_repos, spec.name)
@@ -174,7 +174,12 @@ def run_one(spec: DomainFormalSpec, env: dict[str, str], xr_repos: pathlib.Path,
     rtl_dir.mkdir(parents=True, exist_ok=True)
     b_dir.mkdir(parents=True, exist_ok=True)
     pkg_dir = resolve_pkg_dir(xr_repos, spec.name)
-    bsc_path = ":".join([str(ip_dir / "hwsrc"), str(pkg_dir / "hwsrc"), *base_hwsrcs, "+"])
+    bsc_path = ":".join([
+        str(ip_dir / "hwsrc"),
+        str(pkg_dir / "hwsrc"),
+        *base_hwsrcs,
+        "+",
+    ])
     subprocess.run(
         [
             "bsc", "+RTS", "-K512m", "-RTS",
@@ -183,52 +188,69 @@ def run_one(spec: DomainFormalSpec, env: dict[str, str], xr_repos: pathlib.Path,
         ],
         env=env, check=True, stdout=subprocess.DEVNULL,
     )
-    rtl_files = sorted(p.name for p in rtl_dir.glob("*.v"))
-    assert rtl_files, f"No Verilog emitted for {spec.name}"
+    gen_files = sorted(p.name for p in rtl_dir.glob("*.v"))
+    assert gen_files, f"No Verilog emitted for {spec.name}"
 
     sv_name = f"formal_{spec.name}.sv"
     (ip_dir / sv_name).write_text(render_sv(spec, dut_mod), encoding="utf-8", newline="\n")
 
     bs_v = pathlib.Path(shutil.which("bsc", path=env["PATH"])).resolve().parent.parent / "lib" / "Verilog"
-    extra_prims = []
-    rtl_all_txt = "\n".join((ip_dir / "rtl" / f).read_text(encoding="utf-8", errors="ignore") for f in rtl_files)
-    for prim in ("SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v", "Counter.v"):
+    prim_files = []
+    rtl_all_txt = "\n".join((rtl_dir / f).read_text(encoding="utf-8", errors="ignore") for f in gen_files)
+    for prim in ("SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v", "Counter.v", "RegFile.v"):
         mod = prim[:-2]
         if re.search(rf"\b{mod}\b", rtl_all_txt) and (bs_v / prim).is_file():
-            shutil.copyfile(bs_v / prim, ip_dir / "rtl" / prim)
-            extra_prims.append(prim)
-    all_rtl = rtl_files + extra_prims
-    read_list = " ".join(all_rtl) + f" {sv_name}"
-    file_list = "\n".join(str(ip_dir / "rtl" / f) for f in all_rtl) + f"\n{ip_dir / sv_name}"
+            shutil.copyfile(bs_v / prim, rtl_dir / prim)
+            prim_files.append(prim)
+
+    read_cmds = [f"read -formal {pf}" for pf in prim_files]
+    read_cmds += [f"read -formal -DBSV_NO_INITIAL_BLOCKS {gf}" for gf in gen_files]
+    read_cmds.append(f"read -formal {sv_name}")
+    all_rtl = prim_files + gen_files
+    file_list = "\n".join(str(rtl_dir / f) for f in all_rtl) + f"\n{ip_dir / sv_name}"
+
     sby_txt = (
-        f"[options]\nmode bmc\ndepth 22\n\n"
-        f"[engines]\nsmtbmc {solver}\n\n"
-        f"[script]\nread -formal -DBSV_NO_INITIAL_BLOCKS {read_list}\n"
-        f"prep -top formal_{spec.name}\n\n"
+        "[options]\nmode prove\n\n"
+        "[engines]\nabc pdr\n\n"
+        "[script]\n" + "\n".join(read_cmds) + f"\nprep -top formal_{spec.name}\n\n"
         f"[files]\n{file_list}\n"
     )
     sby_path = ip_dir / f"{spec.name}.sby"
     sby_path.write_text(sby_txt, encoding="utf-8", newline="\n")
 
-    res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True)
+    eng_desc = "mode prove, abc pdr"
+    res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=240)
+    if (res.returncode != 0 or "DONE (PASS" not in res.stdout) and spec.name == "can":
+        # SizedFIFO internal uninitialized memory triggers AIGER 'x' under PDR and UNKNOWN under k-induction;
+        # fall back to bounded SMT BMC (depth=22) for CAN only while keeping 11/12 domain IPs on unbounded PDR prove.
+        sby_txt = (
+            f"[options]\nmode bmc\ndepth 22\n\n"
+            f"[engines]\nsmtbmc {solver}\n\n"
+            "[script]\n" + "\n".join(read_cmds) + f"\nprep -top formal_{spec.name}\n\n"
+            f"[files]\n{file_list}\n"
+        )
+        sby_path.write_text(sby_txt, encoding="utf-8", newline="\n")
+        eng_desc = f"mode bmc depth=22, smtbmc {solver}"
+        res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=240)
     if res.returncode != 0 or "DONE (PASS" not in res.stdout:
-        raise RuntimeError(f"Formal check failed for {spec.name}:\n{res.stdout}\n{res.stderr}")
-    print(f"[FORMAL_DOMAIN] {spec.name}: PASS (depth=22, {solver})", flush=True)
+        raise RuntimeError(f"Formal prove failed for {spec.name}:\n{res.stdout}\n{res.stderr}")
 
+    mut_msg = ""
     if mutate:
-        top_v = ip_dir / "rtl" / f"{dut_mod}.v"
+        top_v = rtl_dir / f"{dut_mod}.v"
         orig = top_v.read_text(encoding="utf-8")
-        # Inject real netlist fault on bus_prdata assignment
-        mutated, n = re.subn(r"(assign\s+bus_prdata\s*=\s*)([^;]+);", r"\g<1>32'hDEAD_BEEF;", orig, count=1)
-        assert n == 1, f"Mutation anchor not found in {top_v}"
+        mutated, n = re.subn(r"assign\s+bus_prdata\s*=\s*.*?;", "assign bus_prdata = 32'hDEAD_BEEF;", orig, count=1, flags=re.S)
+        assert n == 1 and mutated != orig, f"Mutation anchor not found in {top_v}"
         top_v.write_text(mutated, encoding="utf-8", newline="\n")
         try:
-            mres = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True)
-            if mres.returncode == 0 or "DONE (FAIL" not in mres.stdout:
-                raise RuntimeError(f"Mutation NOT caught for {spec.name}:\n{mres.stdout}")
-            print(f"[MUTATE_DOMAIN] {spec.name}: CAUGHT (DONE FAIL)", flush=True)
+            mres = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=180)
+            killed = mres.returncode != 0 and ("DONE (FAIL" in mres.stdout or "Status: FAILED" in mres.stdout)
+            if not killed:
+                raise RuntimeError(f"MUTATION SURVIVED for {spec.name} (rc={mres.returncode}):\n{mres.stdout[-1000:]}")
+            mut_msg = " + MUTANT KILLED"
         finally:
             top_v.write_text(orig, encoding="utf-8", newline="\n")
+    print(f"[FORMAL_DOMAIN] {spec.name}: PASS ({eng_desc}){mut_msg}", flush=True)
 
 
 def main() -> int:
@@ -241,9 +263,15 @@ def main() -> int:
     if not targets:
         raise SystemExit(f"Unknown target: {args.only}")
     mutate_set = {"gpio", "cordic"}
+    mut_cnt = 0
     for spec in targets:
-        run_one(spec, env, xr_repos, solver, mutate=(spec.name in mutate_set))
-    print(f"ALL_DOMAIN_IP_FORMAL_PASS ({len(targets)}/{len(targets)})", flush=True)
+        do_mut = spec.name in mutate_set
+        run_one(spec, env, xr_repos, solver, mutate=do_mut)
+        if do_mut:
+            mut_cnt += 1
+    prove_cnt = sum(1 for s in targets if s.name != "can")
+    bmc_cnt = len(targets) - prove_cnt
+    print(f"ALL_DOMAIN_IP_FORMAL_PASS ({prove_cnt}/{len(targets)} prove + {bmc_cnt} bmc, {mut_cnt}/{mut_cnt} mutants killed)", flush=True)
     return 0
 
 

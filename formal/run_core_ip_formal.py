@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run SymbiYosys BMC formal checks on 6 real BSC-generated flagship core L4 IP netlists."""
+"""Run SymbiYosys unbounded formal prove & real DUT RTL mutation-kill checks (run_core_ip_formal.py)."""
 from __future__ import annotations
 
 import argparse
@@ -202,13 +202,33 @@ endmodule
 """
 
 
-def run_one(spec: CoreFormalSpec, env: dict[str, str], xr_repos: pathlib.Path, solver: str) -> None:
+def _copy_bsc_prims(rtl_dir: pathlib.Path, env: dict[str, str], gen_files: list[str]) -> list[str]:
+    bsc_bin = shutil.which("bsc", path=env["PATH"])
+    assert bsc_bin, "bsc not found"
+    bs_v = pathlib.Path(bsc_bin).resolve().parent.parent / "lib" / "Verilog"
+    all_txt = "\n".join((rtl_dir / f).read_text(encoding="utf-8", errors="ignore") for f in gen_files)
+    prims: list[str] = []
+    for prim in ("SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v", "Counter.v", "RegFile.v"):
+        mod = prim[:-2]
+        if re.search(rf"\b{mod}\b", all_txt) and (bs_v / prim).is_file():
+            shutil.copy2(bs_v / prim, rtl_dir / prim)
+            prims.append(prim)
+    return prims
+
+
+MUTATE_SPEC: dict[str, tuple[str, str]] = {
+    "wdt": (r"assign\s+bus_prdata\s*=\s*.*?;", "assign bus_prdata = 32'hDEAD_BEEF;"),
+    "crc": (r"assign\s+bus_prdata\s*=\s*.*?;", "assign bus_prdata = 32'hDEAD_BEEF;"),
+}
+
+
+def run_one(spec: CoreFormalSpec, env: dict[str, str], xr_repos: pathlib.Path, solver: str, mutate: bool = False) -> None:
     ip_dir = BUILD / spec.name
     if ip_dir.exists():
         shutil.rmtree(ip_dir)
     ip_dir.mkdir(parents=True)
 
-    with tempfile.TemporaryDirectory(prefix=f"ws-formal-core-{spec.name}-") as td:
+    with tempfile.TemporaryDirectory(prefix=f"ws-formal-{spec.name}-") as td:
         ws = pathlib.Path(td)
         base_hwsrcs = link_v3_base(ws, xr_repos)
         pkg_dir = resolve_pkg_dir(xr_repos, spec.name)
@@ -229,7 +249,12 @@ def run_one(spec: CoreFormalSpec, env: dict[str, str], xr_repos: pathlib.Path, s
     rtl_dir.mkdir(parents=True, exist_ok=True)
     b_dir.mkdir(parents=True, exist_ok=True)
     pkg_dir = resolve_pkg_dir(xr_repos, spec.name)
-    bsc_path = ":".join([str(ip_dir / "hwsrc"), str(pkg_dir / "hwsrc"), *base_hwsrcs, "+"])
+    bsc_path = ":".join([
+        str(ip_dir / "hwsrc"),
+        str(pkg_dir / "hwsrc"),
+        *base_hwsrcs,
+        "+",
+    ])
     subprocess.run(
         [
             "bsc", "+RTS", "-K512m", "-RTS",
@@ -238,42 +263,64 @@ def run_one(spec: CoreFormalSpec, env: dict[str, str], xr_repos: pathlib.Path, s
         ],
         env=env, check=True, stdout=subprocess.DEVNULL,
     )
-    rtl_files = sorted(p.name for p in rtl_dir.glob("*.v"))
-    assert rtl_files, f"No Verilog emitted for {spec.name}"
+    gen_files = sorted(p.name for p in rtl_dir.glob("*.v"))
+    assert gen_files, f"No Verilog emitted for {spec.name}"
+    prim_files = _copy_bsc_prims(rtl_dir, env, gen_files)
 
     sv_name = f"formal_{spec.name}.sv"
     (ip_dir / sv_name).write_text(render_sv(spec, dut_mod), encoding="utf-8", newline="\n")
 
-    read_list = " ".join(rtl_files) + f" {sv_name}"
-    file_list = "\n".join(str(ip_dir / "rtl" / f) for f in rtl_files) + f"\n{ip_dir / sv_name}"
+    read_cmds = [f"read -formal {pf}" for pf in prim_files]
+    read_cmds += [f"read -formal -DBSV_NO_INITIAL_BLOCKS {gf}" for gf in gen_files]
+    read_cmds.append(f"read -formal {sv_name}")
+    all_rtl = prim_files + gen_files
+    file_list = "\n".join(str(rtl_dir / f) for f in all_rtl) + f"\n{ip_dir / sv_name}"
+
     sby_txt = (
-        f"[options]\nmode bmc\ndepth 22\n\n"
-        f"[engines]\nsmtbmc {solver}\n\n"
-        f"[script]\nread -formal -DBSV_NO_INITIAL_BLOCKS {read_list}\n"
-        f"prep -top formal_{spec.name}\n\n"
+        "[options]\nmode prove\n\n"
+        "[engines]\nabc pdr\n\n"
+        "[script]\n" + "\n".join(read_cmds) + f"\nprep -top formal_{spec.name}\n\n"
         f"[files]\n{file_list}\n"
     )
     sby_path = ip_dir / f"{spec.name}.sby"
     sby_path.write_text(sby_txt, encoding="utf-8", newline="\n")
 
-    res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True)
+    res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=240)
     if res.returncode != 0 or "DONE (PASS" not in res.stdout:
-        raise RuntimeError(f"Formal check failed for {spec.name}:\n{res.stdout}\n{res.stderr}")
-    print(f"[FORMAL_CORE] {spec.name}: PASS (depth=22, {solver})", flush=True)
+        raise RuntimeError(f"Formal prove failed for {spec.name}:\n{res.stdout}\n{res.stderr}")
+
+    mut_msg = ""
+    if mutate:
+        pat, rep = MUTATE_SPEC[spec.name]
+        top_v = rtl_dir / f"{dut_mod}.v"
+        orig = top_v.read_text(encoding="utf-8")
+        mutated, nsubs = re.subn(pat, rep, orig, count=1, flags=re.S)
+        assert nsubs == 1 and mutated != orig, f"DUT RTL mutation anchor not found in {top_v}"
+        top_v.write_text(mutated, encoding="utf-8", newline="\n")
+        try:
+            mres = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=180)
+            killed = mres.returncode != 0 and ("DONE (FAIL" in mres.stdout or "Status: FAILED" in mres.stdout)
+            if not killed:
+                raise RuntimeError(f"MUTATION SURVIVED for {spec.name} (rc={mres.returncode}):\n{mres.stdout[-1000:]}")
+            mut_msg = " + MUTANT KILLED"
+        finally:
+            top_v.write_text(orig, encoding="utf-8", newline="\n")
+    print(f"[FORMAL_CORE] {spec.name}: PASS (mode prove, abc pdr){mut_msg}", flush=True)
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--only", help="Run a single formal target by name")
-    args = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument('--only', help='Run a single formal target by name'); args = ap.parse_args()
     env, xr_repos, _ = resolve_tool_env()
     solver = "bitwuzla" if shutil.which("bitwuzla", path=env["PATH"]) else "z3"
     targets = tuple(s for s in SPECS if not args.only or s.name == args.only)
-    if not targets:
-        raise SystemExit(f"Unknown target: {args.only}")
+    if not targets: raise SystemExit(f'Unknown target: {args.only}')
+    mut_cnt = 0
     for spec in targets:
-        run_one(spec, env, xr_repos, solver)
-    print(f"ALL_CORE_IP_FORMAL_PASS ({len(targets)}/{len(targets)})", flush=True)
+        do_mut = spec.name in MUTATE_SPEC
+        run_one(spec, env, xr_repos, solver, mutate=do_mut)
+        if do_mut:
+            mut_cnt += 1
+    print(f"ALL_CORE_IP_FORMAL_PASS ({len(targets)}/{len(targets)} prove, {mut_cnt}/{mut_cnt} mutants killed)", flush=True)
     return 0
 
 
