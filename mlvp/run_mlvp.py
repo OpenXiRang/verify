@@ -91,6 +91,7 @@ async def test_alu_all_ops(tmp_path):
                 (1, 0x80000000, 0x00000001),
                 (2, 0xF0F0F0F0, 0x0FF00FF0),
                 (3, 0xAAAAAAAA, 0x55555555),
+                (3, 0xAAAAFFFF, 0x5555AAAA),
             ]
             for op, a, b in vectors:
                 dut.valid_in.Set(1)
