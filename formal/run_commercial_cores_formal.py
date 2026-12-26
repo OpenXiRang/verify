@@ -9,7 +9,16 @@ import subprocess
 import sys
 import tempfile
 
-REPOS = pathlib.Path.home() / "xr/repos"
+def _resolve_repos() -> pathlib.Path:
+    if os.environ.get("XR_REPOS"):
+        return pathlib.Path(os.environ["XR_REPOS"])
+    cand = pathlib.Path(__file__).resolve().parents[2]
+    if (cand / "ipcoh").is_dir():
+        return cand
+    return pathlib.Path.home() / "xr/repos"
+
+
+REPOS = _resolve_repos()
 TARGETS = [
     ("ipcoh", "packages/cohdir/formal", "coh_prove.sby"),
     ("rvcore", "formal/superset", "rvcore_superset.sby"),
@@ -76,9 +85,7 @@ def main() -> int:
     for repo, sub, sby_name in TARGETS:
         fdir = REPOS / repo / sub
         sby_path = fdir / sby_name
-        if not sby_path.is_file():
-            print(f"[SKIP] {repo}/{sub}/{sby_name} not present locally")
-            continue
+        assert sby_path.is_file(), f"Missing formal suite: {sby_path}"
         sby_txt = sby_path.read_text(encoding="utf-8")
         if "mode prove" not in sby_txt:
             print(f"[FORMAL] {repo}/{sby_name}: FAIL (must use unbounded 'mode prove')", file=sys.stderr)
@@ -89,9 +96,7 @@ def main() -> int:
             env_b = env.copy()
             if bsc_bin.is_dir():
                 env_b["PATH"] = f"{bsc_bin}:{env_b.get('PATH', '')}"
-            if not shutil.which("bsc", path=env_b["PATH"]):
-                print("[SKIP] ipcoh/coh_prove.sby (bsc missing for codegen)")
-                continue
+            assert shutil.which("bsc", path=env_b["PATH"]), "bsc missing for ipcoh/coh_prove.sby codegen"
             bdir = fdir / "build"
             bdir.mkdir(exist_ok=True)
             cleanup_dir = bdir
@@ -121,15 +126,13 @@ def main() -> int:
             return 1
         ran += 1
 
-    assert ran > 0, "No formal targets found"
+    assert ran == len(TARGETS), f"Expected {len(TARGETS)} formal proves, ran {ran}"
 
     killed = 0
     expected = 0
     for repo, sub, sby_name, rtl_rel, old, new in MUTANTS:
         repo_dir = REPOS / repo
-        if not (repo_dir / sub / sby_name).is_file():
-            print(f"[SKIP MUTANT] {repo} not present locally")
-            continue
+        assert (repo_dir / sub / sby_name).is_file(), f"Missing mutant target: {repo_dir / sub / sby_name}"
         expected += 1
         tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"verify_mut_{repo}_"))
         wd = pathlib.Path(tempfile.gettempdir()) / f"verify_sby_mut_{repo}"
@@ -155,7 +158,7 @@ def main() -> int:
             shutil.rmtree(wd, ignore_errors=True)
             shutil.rmtree(tmp, ignore_errors=True)
 
-    assert killed == expected and expected > 0, f"Expected {expected} mutant kills, got {killed}"
+    assert killed == len(MUTANTS) and expected == len(MUTANTS), f"Expected {len(MUTANTS)} mutant kills, got {killed}/{expected}"
     print(f"COMMERCIAL_CORES_FORMAL_ALL_PASS ({ran}/{len(TARGETS)} prove, {killed}/{expected} mutants killed)", flush=True)
     return 0
 

@@ -12,13 +12,33 @@ import sys
 import tempfile
 import yaml
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
 TARGETS = [
     ("pdkihp130", "pnr/gpio/receipt.yaml", True),
+    ("pdkihp130", "pnr/picorv32/receipt.yaml", False),
+    ("pdkihp130", "pnr/rvcore/receipt.yaml", False),
+    ("pdkihp130", "pnr/soc_mcu/receipt.yaml", False),
+    ("pdkihp130", "pnr/soc_mcu_sram_macro/receipt.yaml", True),
     ("pdkihp130", "pnr/sram_macro/receipt.yaml", True),
     ("pdksky130", "pnr/gpio/receipt.yaml", True),
+    ("pdksky130", "pnr/picorv32/receipt.yaml", False),
+    ("pdksky130", "pnr/rvcore/receipt.yaml", False),
+    ("pdksky130", "pnr/soc_mcu/receipt.yaml", False),
     ("pdkics55", "pnr/gpio/receipt.yaml", False),
+    ("pdkics55", "pnr/rvcore/receipt.yaml", False),
 ]
+
+
+def _find_repo(name: str) -> pathlib.Path:
+    cands: list[pathlib.Path] = []
+    xr_env = os.environ.get("XR_REPOS")
+    if xr_env:
+        cands.append(pathlib.Path(xr_env) / name)
+    cands.append(pathlib.Path(__file__).resolve().parents[2] / name)
+    cands.append(pathlib.Path.home() / "xr/repos" / name)
+    for cand in cands:
+        if cand.is_dir():
+            return cand
+    raise FileNotFoundError(f"Missing PDK repo '{name}' (searched: {[str(c) for c in cands]})")
 
 
 def _tool_env() -> dict[str, str]:
@@ -29,23 +49,58 @@ def _tool_env() -> dict[str, str]:
 
 
 def check_one(repo: str, rel: str, require_psm: bool) -> dict:
-    p = ROOT / repo / rel
-    if not p.exists():
-        return {"target": f"{repo}/{rel}", "status": "skip_not_checked_out"}
+    p = _find_repo(repo) / rel
+    assert p.is_file(), f"Missing signed-off PnR receipt: {p}"
     d = yaml.safe_load(p.read_text(encoding="utf-8"))
-    drc = d.get("klayout_drc_violations")
-    if drc is not None:
-        assert drc == 0, f"{repo}/{rel}: DRC violations = {drc}"
-    if require_psm and "psm_static_ir_drop" in d:
+    sha = str(d.get("gds_sha256", "")).strip()
+    assert len(sha) == 64 and all(c in "0123456789abcdefABCDEF" for c in sha), (
+        f"{repo}/{rel}: invalid gds_sha256={sha!r}"
+    )
+
+    drc_seen = None
+    for dkey in ("klayout_drc_violations", "drc_violations", "route_drc_violations"):
+        if dkey in d and d[dkey] is not None:
+            assert int(d[dkey]) == 0, f"{repo}/{rel}: {dkey}={d[dkey]}"
+            drc_seen = int(d[dkey])
+
+    for lkey in ("lvs_open", "lvs_short"):
+        if lkey in d and d[lkey] is not None:
+            assert int(d[lkey]) == 0, f"{repo}/{rel}: {lkey}={d[lkey]}"
+
+    if "psm_connectivity_status" in d:
+        assert d["psm_connectivity_status"] == "clean", (
+            f"{repo}/{rel}: psm_connectivity_status={d['psm_connectivity_status']!r}"
+        )
+
+    if require_psm:
+        assert "psm_static_ir_drop" in d or "ir_drop" in d, f"{repo}/{rel}: missing PSM IR drop section"
+    if "psm_static_ir_drop" in d:
         psm = d["psm_static_ir_drop"]
         lim = float(psm.get("limit_pct", 5.0))
         assert float(psm["vdd_pct"]) <= lim, f"{repo}/{rel}: VDD IR drop {psm['vdd_pct']}% > {lim}%"
         assert float(psm["vss_pct"]) <= lim, f"{repo}/{rel}: VSS IR drop {psm['vss_pct']}% > {lim}%"
+    if "ir_drop" in d:
+        ird = d["ir_drop"]
+        assert float(ird["vdd_drop_pct"]) <= 5.0, f"{repo}/{rel}: VDD IR drop {ird['vdd_drop_pct']}% > 5.0%"
+        assert float(ird["vss_drop_pct"]) <= 5.0, f"{repo}/{rel}: VSS IR drop {ird['vss_drop_pct']}% > 5.0%"
+
+    if "tns_ns" in d and d["tns_ns"] is not None:
+        assert float(d["tns_ns"]) == 0.0, f"{repo}/{rel}: nonzero tns_ns={d['tns_ns']}"
     if "sta_corners" in d:
         for k, v in d["sta_corners"].items():
             if isinstance(v, dict):
-                assert float(v.get("tns_ns", 0.0)) == 0.0, f"{repo}/{rel} {k}: nonzero TNS"
-    return {"target": f"{repo}/{rel}", "status": "pass", "drc": drc}
+                tns_val = v.get("tns_ns", v.get("tns_max_ns", 0.0))
+                assert float(tns_val) == 0.0, f"{repo}/{rel} {k}: nonzero TNS={tns_val}"
+    if isinstance(d.get("timing"), dict):
+        t = d["timing"]
+        assert float(t.get("setup_tns_ns", 0.0)) == 0.0, f"{repo}/{rel}: nonzero timing.setup_tns_ns"
+        assert float(t.get("hold_tns_ns", 0.0)) == 0.0, f"{repo}/{rel}: nonzero timing.hold_tns_ns"
+        for k, cv in t.items():
+            if isinstance(cv, dict):
+                assert float(cv.get("setup_tns_ns", 0.0)) == 0.0, f"{repo}/{rel} {k}: nonzero setup_tns_ns"
+                assert float(cv.get("hold_tns_ns", 0.0)) == 0.0, f"{repo}/{rel} {k}: nonzero hold_tns_ns"
+
+    return {"target": f"{repo}/{rel}", "status": "pass", "drc": drc_seen, "gds_sha256": sha[:12]}
 
 
 def run_dft_scan_atpg(tmp: pathlib.Path, env: dict[str, str]) -> dict:
@@ -203,6 +258,7 @@ endmodule
 def main() -> int:
     env = _tool_env()
     receipts = [check_one(r, rel, psm) for r, rel, psm in TARGETS]
+    assert len(receipts) == 12 and all(r["status"] == "pass" for r in receipts), receipts
     with tempfile.TemporaryDirectory(prefix="xr_gls_") as td:
         tmp = pathlib.Path(td)
         dft = run_dft_scan_atpg(tmp, env)

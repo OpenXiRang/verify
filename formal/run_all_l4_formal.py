@@ -45,6 +45,11 @@ MUTATE_RW: dict[str, tuple[str, str]] = {
 }
 
 SLOW_DEPTH_10 = {"eth", "npu", "cvfpu", "crypto", "pqc", "ddrc", "pcie", "cxl", "usb", "iommu", "aplic", "imsic"}
+BSC_PRIMS = frozenset({
+    "SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v",
+    "Counter.v", "RegFile.v", "RegFileLoad.v", "BRAM1.v", "BRAM2.v",
+})
+BMC_HEAVY_7 = frozenset({"crypto", "erouter", "eth", "gzip", "jpeg", "sdhci", "sdram"})
 
 
 def collect_flat_56(xr_repos: pathlib.Path) -> list[str]:
@@ -486,16 +491,40 @@ module formal_{name} (
 endmodule
 """
 
-def run_sby(ip_dir: pathlib.Path, sv_name: str, all_rtl: list[str], top: str, depth: int, solver: str, env: dict[str, str], suffix: str = "") -> subprocess.CompletedProcess:
+def run_sby(
+    ip_dir: pathlib.Path,
+    sv_name: str,
+    all_rtl: list[str],
+    top: str,
+    depth: int,
+    solver: str,
+    env: dict[str, str],
+    suffix: str = "",
+    use_prove: bool = False,
+) -> subprocess.CompletedProcess:
     sby_name = f"check{suffix}.sby"
-    sby_txt = (
-        f"[tasks]\nbmc\n\n[options]\nbmc: mode bmc\nbmc: depth {depth}\n\n"
-        f"[engines]\nsmtbmc {solver}\n\n[script]\n"
-        + "read -formal " + " ".join(all_rtl) + f" {sv_name}\n"
-        + f"prep -top {top}\n\n[files]\n"
-        + "\n".join(f"rtl/{f}" for f in all_rtl)
-        + f"\n{sv_name}\n"
-    )
+    prim_files = [f for f in all_rtl if f in BSC_PRIMS]
+    gen_files = [f for f in all_rtl if f not in BSC_PRIMS]
+    ordered = prim_files + gen_files
+    if use_prove:
+        read_cmds = [f"read -formal {pf}" for pf in prim_files]
+        read_cmds += [f"read -formal -DBSV_NO_INITIAL_BLOCKS {gf}" for gf in gen_files]
+        read_cmds.append(f"read -formal {sv_name}")
+        sby_txt = (
+            "[options]\nmode prove\n\n"
+            "[engines]\nabc pdr\n\n"
+            "[script]\n" + "\n".join(read_cmds) + f"\nprep -top {top}\n\n"
+            "[files]\n" + "\n".join(f"rtl/{f}" for f in ordered) + f"\n{sv_name}\n"
+        )
+    else:
+        sby_txt = (
+            f"[tasks]\nbmc\n\n[options]\nbmc: mode bmc\nbmc: depth {depth}\n\n"
+            f"[engines]\nsmtbmc {solver}\n\n[script]\n"
+            + "read -formal " + " ".join(ordered) + f" {sv_name}\n"
+            + f"prep -top {top}\n\n[files]\n"
+            + "\n".join(f"rtl/{f}" for f in ordered)
+            + f"\n{sv_name}\n"
+        )
     (ip_dir / sby_name).write_text(sby_txt, encoding="utf-8", newline="\n")
     return subprocess.run(["sby", "-f", sby_name], cwd=ip_dir, env=env, capture_output=True, text=True)
 
@@ -560,8 +589,9 @@ def _run_flat_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool
         (ip_dir / sv_name).write_text(render_apb_sv(name, dut_mod, ports), encoding="utf-8", newline="\n")
 
     depth = 10 if name in SLOW_DEPTH_10 else 16
-    r = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env)
-    if r.returncode != 0:
+    use_prove = name not in BMC_HEAVY_7
+    r = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env, use_prove=use_prove)
+    if r.returncode != 0 or "DONE (PASS" not in r.stdout:
         return (name, False, f"sby failed rc={r.returncode}:\n{r.stdout[-400:]}\n{r.stderr[-400:]}")
 
     if name in MUTATE_TARGETS or name == "hwpe":
@@ -572,12 +602,13 @@ def _run_flat_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool
             mut = re.sub(r"assign\s+bus_prdata\s*=.*?;", "assign bus_prdata = 32'hDEAD_BEEF;", orig, count=1, flags=re.S)
         assert mut != orig, f"Mutation anchor not found in {top_v}"
         top_v.write_text(mut, encoding="utf-8")
-        rm = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env, suffix="_mut")
+        rm = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env, suffix="_mut", use_prove=use_prove)
         top_v.write_text(orig, encoding="utf-8")
         if rm.returncode == 0 or ("DONE (FAIL" not in rm.stdout and "Status: FAILED" not in rm.stdout):
             return (name, False, f"Mutation NOT caught for {name}!")
 
-    return (name, True, f"depth={depth}" + ("+mut" if (name in MUTATE_TARGETS or name == "hwpe") else ""))
+    tag = "prove" if use_prove else f"bmc-d{depth}"
+    return (name, True, tag + ("+mut" if (name in MUTATE_TARGETS or name == "hwpe") else ""))
 
 
 def run_non_flat_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool, str]:
@@ -697,20 +728,20 @@ endpackage
     sv_name = f"formal_{name}.sv"
     (ip_dir / sv_name).write_text(render_non_flat_sv(name, dut_mod, ports), encoding="utf-8", newline="\n")
 
-    r = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", 10, solver, env)
-    if r.returncode != 0:
+    r = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", 10, solver, env, use_prove=True)
+    if r.returncode != 0 or "DONE (PASS" not in r.stdout:
         return (name, False, f"sby failed rc={r.returncode}:\n{r.stdout[-400:]}\n{r.stderr[-400:]}")
     if name == "qmem":
         orig = top_v.read_text(encoding="utf-8")
         mut = re.sub(r"assign\s+pins_cs_n\s*=.*?;", "assign pins_cs_n = 2'b00;", orig, count=1, flags=re.S)
         assert mut != orig, f"Mutation anchor not found in {top_v}"
         top_v.write_text(mut, encoding="utf-8", newline="\n")
-        rm = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", 10, solver, env, suffix="_mut")
+        rm = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", 10, solver, env, suffix="_mut", use_prove=True)
         top_v.write_text(orig, encoding="utf-8", newline="\n")
         if rm.returncode == 0 or ("DONE (FAIL" not in rm.stdout and "Status: FAILED" not in rm.stdout):
             return (name, False, f"qmem mutation survived! rc={rm.returncode}")
-        return (name, True, "non-flat depth=10+mut")
-    return (name, True, "non-flat depth=10")
+        return (name, True, "non-flat prove+mut")
+    return (name, True, "non-flat prove")
 
 
 def run_pkg_sby_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool, str]:
@@ -797,8 +828,11 @@ def main() -> int:
             results.append(res)
             print(f"[formal-l4] {res[0]}: {'PASS' if res[1] else 'FAIL'} ({res[2]})", flush=True)
 
+    assert len(results) == 77, f"Expected 77 L4 formal targets, got {len(results)}"
     fails = [r for r in results if not r[1]]
-    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS (56 flat + 5 non-flat + 10 pkg-sby + 6 dual-role IO, 6 mutated)", flush=True)
+    bmc_cnt = sum(1 for r in results if "bmc-d" in r[2])
+    prove_cnt = len(results) - bmc_cnt
+    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS ({prove_cnt} mode prove + {bmc_cnt} heavy-datapath bmc; 56 flat + 5 non-flat + 10 pkg-sby + 6 dual-role IO, 6 mutated)", flush=True)
     if fails:
         for n, _, msg in fails:
             print(f"FAIL {n}: {msg}", file=sys.stderr)

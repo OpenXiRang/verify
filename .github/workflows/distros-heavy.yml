@@ -22,6 +22,8 @@ jobs:
           - openkylin
           - openruyi
           - qemu11
+          - freebsd
+          - linux_nommu
     steps:
       - uses: actions/checkout@v7
       - name: Cache persistent OS/simulator artifacts
@@ -37,6 +39,8 @@ jobs:
             ~/.cache/xr-os/liteos_m
             ~/.cache/xr-os/device_qemu
             ~/.cache/xr-os/openharmony-oniro-x86_64
+            ~/.cache/os-cache/freebsd
+            ~/.cache/os-cache/linux-nommu
           key: xr-os-${{ matrix.suite }}-v1-${{ runner.os }}
       - name: Cache Spike simulator (sim_engines)
         if: matrix.suite == 'sim_engines'
@@ -77,6 +81,12 @@ jobs:
               ;;
             qemu11)
               sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config libglib2.0-dev libfdt-dev libpixman-1-dev zlib1g-dev gcc-riscv64-linux-gnu python3-venv
+              ;;
+            freebsd)
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv u-boot-qemu xz-utils
+              ;;
+            linux_nommu)
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-linux-gnu bc bison flex libssl-dev libelf-dev make
               ;;
           esac
       - name: Build Spike if not cached (sim_engines)
