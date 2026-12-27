@@ -73,4 +73,7 @@ def link_v3_base(ws: pathlib.Path, xr_repos: pathlib.Path) -> list[str]:
                 dst.symlink_to(src)
             if (src / "hwsrc").exists():
                 hwsrcs.append(str(src / "hwsrc"))
+                for sd in sorted((src / "hwsrc").iterdir()):
+                    if sd.is_dir():
+                        hwsrcs.append(str(sd))
     return hwsrcs

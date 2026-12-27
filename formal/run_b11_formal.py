@@ -98,7 +98,8 @@ prep -top {mon_top}
 def main() -> int:
     work = pathlib.Path(tempfile.mkdtemp(prefix="oxr_b11_formal_"))
     try:
-        search = f"+:{XRABI_HWSRC}:{XRPHY_DIR / 'hwsrc'}:{XRPHY_FORMAL}"
+        xrphy_subs = ":".join(str(sd) for sd in sorted((XRPHY_DIR / "hwsrc").iterdir()) if sd.is_dir())
+        search = f"+:{XRABI_HWSRC}:{XRPHY_DIR / 'hwsrc'}:{xrphy_subs}:{XRPHY_FORMAL}"
         suites = [
             ("serdes_8b10b", "mkFormal8b10b", "serdes_8b10b_props", "memory_map; opt -full", "smtbmc z3", "bmc", 4),
             ("serdes_scram", "mkFormalScram", "serdes_scram_props", "", "smtbmc z3", "bmc", 4),
