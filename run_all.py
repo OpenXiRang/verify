@@ -98,6 +98,7 @@ SUITES: dict[str, list[str]] = {
     "macos_native": [sys.executable, str(ROOT / "os/run_macos_native.py")],
     "pypi_e2e": [sys.executable, str(ROOT / "shoumu/run_pypi_e2e.py")],
     "sdf_gls": [sys.executable, str(ROOT / "gls/run_sdf_gls.py")],
+    "serdes": [sys.executable, str(ROOT / "serdes/run_serdes_e2e.py")],
 }
 
 PRESETS: dict[str, list[str]] = {

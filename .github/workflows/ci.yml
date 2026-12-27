@@ -556,3 +556,40 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/tools/spike/bin:$HOME/tools/bsc/bin:$PATH"
           python3 run_all.py --profiles difftest_5isa,difftest_5isa_smp,difftest_protocol_bus,difftest_ip,difftest_upstream_cores
+
+  serdes-rnm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Verilator
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends verilator curl tar xz-utils
+      - name: Cache BSC 2026.07.1
+        id: bsc-cache-serdes
+        uses: actions/cache@v6
+        with:
+          path: ~/tools/bsc
+          key: bsc-2026.07.1-${{ runner.os }}
+      - name: Install BSC if not cached
+        if: steps.bsc-cache-serdes.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/tools/bsc
+          curl -fsSL -o /tmp/bsc.tar.gz https://github.com/B-Lang-org/bsc/releases/download/2026.07.1/bsc-2026.07.1-ubuntu-26.04.tar.gz
+          tar -xzf /tmp/bsc.tar.gz -C ~/tools/bsc --strip-components=1
+      - name: Clone SerDes stack (xrabi, xrphy, ipnet, simbehav)
+        run: |
+          set -euo pipefail
+          mkdir -p ~/xr/repos
+          for r in xrabi xrphy ipnet simbehav; do
+            git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
+          done
+      - name: Run 3-language SerDes RNM co-sim, golden difftest, and 6/6 RTL mutants
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tools/bsc/bin:$PATH"
+          export XR_WS="$HOME/xr/repos"
+          python3 run_all.py --profiles serdes
