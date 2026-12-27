@@ -25,6 +25,9 @@ TARGETS = [
     ("pdksky130", "pnr/soc_mcu/receipt.yaml", False),
     ("pdkics55", "pnr/gpio/receipt.yaml", False),
     ("pdkics55", "pnr/rvcore/receipt.yaml", False),
+    ("pdksky130", "pnr/serdes_leaf/receipt.yaml", True),
+    ("pdkihp130", "pnr/serdes_leaf/receipt.yaml", True),
+    ("pdkics55", "pnr/serdes_ssd/receipt.yaml", False),
 ]
 
 
@@ -258,7 +261,7 @@ endmodule
 def main() -> int:
     env = _tool_env()
     receipts = [check_one(r, rel, psm) for r, rel, psm in TARGETS]
-    assert len(receipts) == 12 and all(r["status"] == "pass" for r in receipts), receipts
+    assert len(receipts) == 15 and all(r["status"] == "pass" for r in receipts), receipts
     with tempfile.TemporaryDirectory(prefix="xr_gls_") as td:
         tmp = pathlib.Path(td)
         dft = run_dft_scan_atpg(tmp, env)

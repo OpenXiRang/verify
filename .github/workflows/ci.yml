@@ -566,7 +566,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends verilator curl tar xz-utils
+          sudo apt-get install -y --no-install-recommends verilator yosys python3-yaml curl tar xz-utils
       - name: Cache BSC 2026.07.1
         id: bsc-cache-serdes
         uses: actions/cache@v6
@@ -584,7 +584,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ~/xr/repos
-          for r in xrabi xrphy ipnet simbehav; do
+          for r in xrabi xrphy ipnet simbehav pdksky130 pdkihp130 pdkics55 fpgatarget; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
       - name: Run 3-language SerDes RNM co-sim, golden difftest, and 6/6 RTL mutants
@@ -593,3 +593,4 @@ jobs:
           export PATH="$HOME/tools/bsc/bin:$PATH"
           export XR_WS="$HOME/xr/repos"
           python3 run_all.py --profiles serdes
+          XR_REPOS="$HOME/xr/repos" python3 serdes/run_serdes_pdk_fpga.py
