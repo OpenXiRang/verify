@@ -194,6 +194,68 @@ def main() -> int:
                 proc.wait(timeout=5)
 
     print("[pypi_e2e] PYPI_XIRANG_0_6_0_BLACKBOX_E2E_PASS", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="smu_pypi_e2e_") as td2:
+        tmp2 = pathlib.Path(td2)
+        venv2 = tmp2 / "venv"
+        uv = shutil.which("uv", path=env["PATH"])
+        if uv:
+            _run([uv, "venv", "--python", "3.14", str(venv2)], tmp2, env)
+            _run([uv, "pip", "install", "--python", str(venv2 / "bin/python"), "--no-cache", f"shoumu=={TARGET_VERSION}"], tmp2, env)
+        else:
+            _run([sys.executable, "-m", "venv", str(venv2)], tmp2, env)
+            _run([str(venv2 / "bin/pip"), "install", "--no-cache-dir", f"shoumu=={TARGET_VERSION}"], tmp2, env)
+
+        smu2 = str(venv2 / "bin" / "smu")
+        assert TARGET_VERSION in _run([smu2, "--version"], tmp2, env).stdout
+        bk2 = [ln for ln in _run([smu2, "backends"], tmp2, env).stdout.splitlines() if ln.strip()]
+        assert len(bk2) == 16, f"Expected 16 shoumu backends, got {len(bk2)}"
+
+        svd2 = tmp2 / "demo.svd"
+        svd2.write_text(
+            "<device><name>Demo</name><peripherals><peripheral><name>UART0</name>"
+            "<baseAddress>0x10000000</baseAddress><registers><register><name>CTRL</name>"
+            "<addressOffset>0x0</addressOffset><size>32</size><resetValue>0x1</resetValue>"
+            "<fields><field><name>EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth>"
+            "<access>read-write</access></field></fields></register></registers>"
+            "</peripheral></peripherals></device>",
+            encoding="utf-8",
+        )
+        sdk2 = tmp2 / "sdk"
+        sdk2.mkdir()
+        for bk, fname in (
+            ("tock-registers", "uart_tock.rs"),
+            ("c-struct", "uart_c.h"),
+            ("cpp-constexpr", "uart_cpp.hpp"),
+            ("zig-mmio", "uart.zig"),
+            ("dts", "ext.dts"),
+        ):
+            _run([smu2, "convert", str(svd2), "-b", bk, "--with-tests", "-o", str(sdk2 / fname)], tmp2, env)
+
+        c_test2 = sdk2 / "uart_c_test.c"
+        if c_test2.is_file() and shutil.which("gcc", path=env["PATH"]):
+            _run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", str(c_test2), "-o", str(sdk2 / "c_test")], sdk2, env)
+            _run([str(sdk2 / "c_test")], sdk2, env)
+        cpp_test2 = sdk2 / "uart_cpp_test.cpp"
+        if cpp_test2.is_file() and shutil.which("g++", path=env["PATH"]):
+            _run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", str(cpp_test2), "-o", str(sdk2 / "cpp_test")], sdk2, env)
+            _run([str(sdk2 / "cpp_test")], sdk2, env)
+        if shutil.which("dtc", path=env["PATH"]):
+            _run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(sdk2 / "ext.dtb"), str(sdk2 / "ext.dts")], sdk2, env)
+            assert (sdk2 / "ext.dtb").stat().st_size > 0
+
+        for target in ("embassy-rs", "linux-drv", "zephyr-drv", "qemu-dev", "renode-cs", "verilator-dpi"):
+            td_out = tmp2 / f"gen_{target}"
+            _run([smu2, "gen", "--target", target, "--name", "ExtUart", "--with-tests", "-o", str(td_out)], tmp2, env)
+            assert any(x.stat().st_size > 0 for x in td_out.iterdir())
+
+        assert "uart0.ctrl" in _run([smu2, "probe", "dump"], tmp2, env).stdout
+        assert "0x" in _run([smu2, "probe", "read", "uart0.ctrl"], tmp2, env).stdout
+        assert "0x00000000" in _run([smu2, "probe", "write", "uart0.ctrl.en=0"], tmp2, env).stdout
+        assert "ber_upper_bound" in _run([smu2, "probe", "ber", "--bits", "100000"], tmp2, env).stdout
+        assert "PASS" in _run([smu2, "probe", "mbist"], tmp2, env).stdout
+
+    print("[pypi_e2e] PYPI_SHOUMU_0_6_0_BLACKBOX_E2E_PASS", flush=True)
     return 0
 
 

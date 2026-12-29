@@ -49,7 +49,7 @@ BSC_PRIMS = frozenset({
     "SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v",
     "Counter.v", "RegFile.v", "RegFileLoad.v", "BRAM1.v", "BRAM2.v",
 })
-BMC_HEAVY_7 = frozenset({"crypto", "erouter", "eth", "gzip", "jpeg", "sdhci", "sdram"})
+BMC_HEAVY_7 = frozenset({"sdram"})
 
 
 def collect_flat_56(xr_repos: pathlib.Path) -> list[str]:
