@@ -49,7 +49,8 @@ BSC_PRIMS = frozenset({
     "SizedFIFO.v", "FIFO2.v", "FIFO1.v", "FIFOL1.v",
     "Counter.v", "RegFile.v", "RegFileLoad.v", "BRAM1.v", "BRAM2.v",
 })
-BMC_HEAVY_7 = frozenset({"sdram"})
+BMC_HEAVY_7: frozenset[str] = frozenset()
+KIND_PROVE_IPS = frozenset({"sdram"})
 
 
 def collect_flat_56(xr_repos: pathlib.Path) -> list[str]:
@@ -491,6 +492,99 @@ module formal_{name} (
 endmodule
 """
 
+
+def render_sdram_sv(dut_mod: str, ports: dict[str, tuple[str, int]]) -> str:
+    aw = ports["bus_paddr"][1]
+    return f"""`default_nettype none
+module formal_sdram (
+  input wire clk,
+  input wire [{aw - 1}:0] bus_paddr,
+  input wire bus_psel,
+  input wire bus_penable,
+  input wire bus_pwrite,
+  input wire [31:0] bus_pwdata,
+  input wire [3:0] bus_pstrb,
+  input wire [15:0] pins_sdr_dq_i
+);
+  reg [1:0] f_rst_cnt = 2'd0;
+  wire rst_n = (f_rst_cnt == 2'd2);
+
+  reg              f_setup_seen = 1'b0;
+  reg [{aw - 1}:0] f_hold_addr  = {aw}'d0;
+  reg              f_hold_write = 1'b0;
+  reg [31:0]       f_hold_wdata = 32'd0;
+  reg [3:0]        f_hold_wstrb = 4'd0;
+
+  wire        bus_pready;
+  wire [31:0] bus_prdata;
+  wire        bus_pslverr;
+  wire        sdr_cke, sdr_cs_n, sdr_ras_n, sdr_cas_n, sdr_we_n;
+  wire [12:0] sdr_addr;
+  wire [1:0]  sdr_ba;
+  wire [15:0] sdr_dq_o;
+  wire        sdr_dq_oe;
+  wire [1:0]  sdr_dqm;
+
+  {dut_mod} dut (
+    .clk(clk), .rst_n(rst_n),
+    .bus_paddr(bus_paddr), .bus_pprot(3'b0),
+    .bus_psel(bus_psel), .bus_penable(bus_penable),
+    .bus_pwrite(bus_pwrite), .bus_pwdata(bus_pwdata), .bus_pstrb(bus_pstrb),
+    .bus_pready(bus_pready), .bus_prdata(bus_prdata), .bus_pslverr(bus_pslverr),
+    .pins_sdr_addr(sdr_addr), .pins_sdr_ba(sdr_ba),
+    .pins_sdr_cas_n(sdr_cas_n), .pins_sdr_cke(sdr_cke), .pins_sdr_cs_n(sdr_cs_n),
+    .pins_sdr_dq_i(pins_sdr_dq_i), .pins_sdr_dq_o(sdr_dq_o),
+    .pins_sdr_dq_oe(sdr_dq_oe), .pins_sdr_dqm(sdr_dqm),
+    .pins_sdr_ras_n(sdr_ras_n), .pins_sdr_we_n(sdr_we_n)
+  );
+
+  wire [3:0] cmd = {{sdr_cs_n, sdr_ras_n, sdr_cas_n, sdr_we_n}};
+  wire apb_setup = rst_n && bus_psel && !bus_penable;
+
+  always @(*) begin
+    if (!rst_n) begin
+      assume (!bus_psel && !bus_penable);
+    end else begin
+      assume (bus_penable == f_setup_seen);
+      if (bus_penable) begin
+        assume (bus_psel);
+        assume (bus_paddr  == f_hold_addr);
+        assume (bus_pwrite == f_hold_write);
+        assume (bus_pwdata == f_hold_wdata);
+        assume (bus_pstrb  == f_hold_wstrb);
+      end
+    end
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      f_rst_cnt    <= f_rst_cnt + 2'd1;
+      f_setup_seen <= 1'b0;
+      f_hold_addr  <= {aw}'d0;
+      f_hold_write <= 1'b0;
+      f_hold_wdata <= 32'd0;
+      f_hold_wstrb <= 4'd0;
+    end else begin
+      f_setup_seen <= apb_setup;
+      if (apb_setup) begin
+        f_hold_addr  <= bus_paddr;
+        f_hold_write <= bus_pwrite;
+        f_hold_wdata <= bus_pwdata;
+        f_hold_wstrb <= bus_pstrb;
+      end
+      // CKE always high; JEDEC command encoding validity
+      assert (sdr_cke == 1'b1);
+      assert (cmd == 4'b0111 || cmd == 4'b0011 || cmd == 4'b0101 || cmd == 4'b0100 ||
+              cmd == 4'b0110 || cmd == 4'b0010 || cmd == 4'b0001 || cmd == 4'b0000);
+      // Never drive DQ concurrently with Read, Precharge, AutoRefresh, LoadMode, or full DQM mask
+      assert (!(sdr_dq_oe && (cmd == 4'b0101 || cmd == 4'b0010 || cmd == 4'b0001 || cmd == 4'b0000)));
+      assert (!sdr_dq_oe || cmd == 4'b0100 || cmd == 4'b0111);
+    end
+    if (f_rst_cnt == 2'd1) assert (!sdr_dq_oe && (sdr_dqm == 2'b11) && (cmd == 4'b0111));
+  end
+endmodule
+"""
+
 def run_sby(
     ip_dir: pathlib.Path,
     sv_name: str,
@@ -501,6 +595,7 @@ def run_sby(
     env: dict[str, str],
     suffix: str = "",
     use_prove: bool = False,
+    use_kind: bool = False,
 ) -> subprocess.CompletedProcess:
     sby_name = f"check{suffix}.sby"
     prim_files = [f for f in all_rtl if f in BSC_PRIMS]
@@ -510,10 +605,13 @@ def run_sby(
         read_cmds = [f"read -formal {pf}" for pf in prim_files]
         read_cmds += [f"read -formal -DBSV_NO_INITIAL_BLOCKS {gf}" for gf in gen_files]
         read_cmds.append(f"read -formal {sv_name}")
+        if use_kind:
+            opts = f"[options]\nmode prove\ndepth {depth}\n\n[engines]\nsmtbmc {solver}\n\n"
+        else:
+            opts = "[options]\nmode prove\n\n[engines]\nabc pdr\n\n"
         sby_txt = (
-            "[options]\nmode prove\n\n"
-            "[engines]\nabc pdr\n\n"
-            "[script]\n" + "\n".join(read_cmds) + f"\nprep -top {top}\n\n"
+            opts
+            + "[script]\n" + "\n".join(read_cmds) + f"\nprep -top {top}\n\n"
             "[files]\n" + "\n".join(f"rtl/{f}" for f in ordered) + f"\n{sv_name}\n"
         )
     else:
@@ -583,32 +681,38 @@ def _run_flat_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool
     top_v = rtl_dir / f"{dut_mod}.v"
     ports = parse_verilog_ports(top_v, dut_mod)
     sv_name = f"formal_{name}.sv"
-    if name in ALT_BUS:
+    if name == "sdram":
+        (ip_dir / sv_name).write_text(render_sdram_sv(dut_mod, ports), encoding="utf-8", newline="\n")
+    elif name in ALT_BUS:
         (ip_dir / sv_name).write_text(render_alt_bus_sv(name, dut_mod, ports), encoding="utf-8", newline="\n")
     else:
         (ip_dir / sv_name).write_text(render_apb_sv(name, dut_mod, ports), encoding="utf-8", newline="\n")
 
-    depth = 10 if name in SLOW_DEPTH_10 else 16
+    depth = 12 if name in KIND_PROVE_IPS else (10 if name in SLOW_DEPTH_10 else 16)
     use_prove = name not in BMC_HEAVY_7
-    r = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env, use_prove=use_prove)
+    use_kind = name in KIND_PROVE_IPS
+    r = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env, use_prove=use_prove, use_kind=use_kind)
     if r.returncode != 0 or "DONE (PASS" not in r.stdout:
         return (name, False, f"sby failed rc={r.returncode}:\n{r.stdout[-400:]}\n{r.stderr[-400:]}")
 
-    if name in MUTATE_TARGETS or name == "hwpe":
+    do_mut = name in MUTATE_TARGETS or name in ("hwpe", "sdram")
+    if do_mut:
         orig = top_v.read_text(encoding="utf-8")
         if name == "hwpe":
             mut = re.sub(r"assign\s+irq\s*=.*?;", "assign irq = 1'b1;", orig, count=1, flags=re.S)
+        elif name == "sdram":
+            mut = re.sub(r"assign\s+pins_sdr_dq_oe\s*=.*?;", "assign pins_sdr_dq_oe = 1'b1;", orig, count=1, flags=re.S)
         else:
             mut = re.sub(r"assign\s+bus_prdata\s*=.*?;", "assign bus_prdata = 32'hDEAD_BEEF;", orig, count=1, flags=re.S)
         assert mut != orig, f"Mutation anchor not found in {top_v}"
         top_v.write_text(mut, encoding="utf-8")
-        rm = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env, suffix="_mut", use_prove=use_prove)
+        rm = run_sby(ip_dir, sv_name, all_rtl, f"formal_{name}", depth, solver, env, suffix="_mut", use_prove=use_prove, use_kind=use_kind)
         top_v.write_text(orig, encoding="utf-8")
         if rm.returncode == 0 or ("DONE (FAIL" not in rm.stdout and "Status: FAILED" not in rm.stdout):
             return (name, False, f"Mutation NOT caught for {name}!")
 
-    tag = "prove" if use_prove else f"bmc-d{depth}"
-    return (name, True, tag + ("+mut" if (name in MUTATE_TARGETS or name == "hwpe") else ""))
+    tag = ("kind-prove" if use_kind else "prove") if use_prove else f"bmc-d{depth}"
+    return (name, True, tag + ("+mut" if do_mut else ""))
 
 
 def run_non_flat_one(args: tuple[str, str, str, dict[str, str]]) -> tuple[str, bool, str]:
