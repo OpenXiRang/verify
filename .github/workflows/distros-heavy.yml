@@ -24,6 +24,7 @@ jobs:
           - qemu11
           - freebsd
           - linux_nommu
+          - tgoskits_smoke
     steps:
       - uses: actions/checkout@v7
       - name: Cache persistent OS/simulator artifacts
@@ -87,6 +88,10 @@ jobs:
               ;;
             linux_nommu)
               sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-linux-gnu bc bison flex libssl-dev libelf-dev make
+              ;;
+            tgoskits_smoke)
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-unknown-elf pkg-config libudev-dev cmake clang curl
+              if ! command -v rustup >/dev/null 2>&1; then curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y; fi
               ;;
           esac
       - name: Build Spike if not cached (sim_engines)

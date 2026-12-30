@@ -47,11 +47,16 @@ RV_C = r"""
 #define LINE_DATA ((volatile uint64_t *)0x80030008ULL)
 #define LINE_ATOM ((volatile uint64_t *)0x80030010ULL)
 #define LINE_DONE ((volatile uint64_t *)0x80030018ULL)
+#define LINE_ELEV ((volatile uint64_t *)0x80030020ULL)
+#define ELEV_CTRL ((volatile uint64_t *)0x09010000ULL)
 void kmain(void) {
     uint64_t d = *LINE_DATA;
     *LINE_DATA = (d ^ 0x1111ULL) + 0x101ULL;
     uint64_t addv = 0x1000ULL, oldv = 0;
     __asm__ volatile("amoadd.d %0, %2, (%1)" : "=r"(oldv) : "r"(LINE_ATOM), "r"(addv) : "memory");
+    *ELEV_CTRL = 0xCULL;
+    while (((*ELEV_CTRL) & 0x3ULL) != 0x3ULL) {}
+    *LINE_ELEV = (*LINE_ELEV) | (1ULL << 0);
     *LINE_TURN = 1ULL;
     while (*LINE_TURN != 5ULL) {}
     uint64_t fd = *LINE_DATA;
@@ -76,12 +81,17 @@ AA_C = r"""
 #define LINE_TURN ((volatile uint64_t *)0x80030000ULL)
 #define LINE_DATA ((volatile uint64_t *)0x80030008ULL)
 #define LINE_ATOM ((volatile uint64_t *)0x80030010ULL)
+#define LINE_ELEV ((volatile uint64_t *)0x80030020ULL)
+#define ELEV_CTRL ((volatile uint64_t *)0x09010000ULL)
 void kmain(void) {
     while (*LINE_TURN != 1ULL) {}
     uint64_t d = *LINE_DATA;
     *LINE_DATA = (d ^ 0x2222ULL) + 0x202ULL;
     uint64_t addv = 0x2000ULL, oldv = 0;
     __asm__ volatile("ldadd %2, %0, [%1]" : "=&r"(oldv) : "r"(LINE_ATOM), "r"(addv) : "memory");
+    *ELEV_CTRL = 0xCULL;
+    while (((*ELEV_CTRL) & 0x3ULL) != 0x3ULL) {}
+    *LINE_ELEV = (*LINE_ELEV) | (1ULL << 1);
     *LINE_TURN = 2ULL;
 }
 """
@@ -101,12 +111,17 @@ LA_C = r"""
 #define LINE_TURN ((volatile uint64_t *)0x80030000ULL)
 #define LINE_DATA ((volatile uint64_t *)0x80030008ULL)
 #define LINE_ATOM ((volatile uint64_t *)0x80030010ULL)
+#define LINE_ELEV ((volatile uint64_t *)0x80030020ULL)
+#define ELEV_CTRL ((volatile uint64_t *)0x09010000ULL)
 void kmain(void) {
     while (*LINE_TURN != 2ULL) {}
     uint64_t d = *LINE_DATA;
     *LINE_DATA = (d ^ 0x3333ULL) + 0x303ULL;
     uint64_t addv = 0x3000ULL, oldv = 0;
     __asm__ volatile("amadd_db.d %0, %2, %1" : "=&r"(oldv) : "r"(LINE_ATOM), "r"(addv) : "memory");
+    *ELEV_CTRL = 0xCULL;
+    while (((*ELEV_CTRL) & 0x3ULL) != 0x3ULL) {}
+    *LINE_ELEV = (*LINE_ELEV) | (1ULL << 2);
     *LINE_TURN = 3ULL;
 }
 """
@@ -134,6 +149,9 @@ void kmain(void) {
     volatile uint64_t *turn = sh_ptr(0x00);
     volatile uint64_t *data = sh_ptr(0x08);
     volatile uint64_t *atom = sh_ptr(0x10);
+    volatile uint64_t *elev_line = sh_ptr(0x20);
+    uint64_t eb = 0x0901ULL;
+    volatile uint64_t *elev = (volatile uint64_t *)(eb << 16);
     while (*turn != 3ULL) {}
     uint64_t d = *data;
     *data = (d ^ 0x4444ULL) + 0x404ULL;
@@ -145,6 +163,9 @@ void kmain(void) {
         "   beqzc %1, 1b\n"
         : "=&r"(oldv), "=&r"(tmp) : "r"(atom), "r"(addv) : "memory"
     );
+    *elev = 0xCULL;
+    while (((*elev) & 0x3ULL) != 0x3ULL) {}
+    *elev_line = (*elev_line) | (1ULL << 3);
     *turn = 4ULL;
 }
 """
@@ -170,11 +191,16 @@ void kmain(void) {
     volatile uint64_t *turn = sh_ptr(0x00);
     volatile uint64_t *data = sh_ptr(0x08);
     volatile uint64_t *atom = sh_ptr(0x10);
+    volatile uint64_t *elev_line = sh_ptr(0x20);
+    volatile uint64_t *elev = (volatile uint64_t *)0x09010000ULL;
     while (*turn != 4ULL) {}
     uint64_t d = *data;
     *data = (d ^ 0x5555ULL) + 0x505ULL;
     uint64_t oldv = 0x5000ULL;
     __asm__ volatile("lock xaddq %0, (%1)" : "+r"(oldv) : "r"(atom) : "memory", "cc");
+    *elev = 0xCULL;
+    while (((*elev) & 0x3ULL) != 0x3ULL) {}
+    *elev_line = (*elev_line) | (1ULL << 4);
     *turn = 5ULL;
 }
 """
@@ -469,6 +495,7 @@ int main(int argc, char** argv) {
     w64(SH_BASE + 0x08, init_data);
     w64(SH_BASE + 0x10, init_atom);
     w64(SH_BASE + 0x18, 0ULL);
+    w64(SH_BASE + 0x20, 0ULL);
 
     VHetero5SmpTop dut;
     dut.clk = 0; dut.rst = 1; dut.run_en = 0;
@@ -482,8 +509,8 @@ int main(int argc, char** argv) {
     dut.rst = 0;
 
     // Seed real BSV mkHetero5CohHub lines 0..3 with initial coherent state
-    uint64_t seed_vals[4] = {0ULL, init_data, init_atom, 0ULL};
-    for (int s = 0; s < 4; ++s) {
+    uint64_t seed_vals[5] = {0ULL, init_data, init_atom, 0ULL, 0ULL};
+    for (int s = 0; s < 5; ++s) {
         dut.hub_en_seed = 1; dut.hub_seed_set = s; dut.hub_seed_val = seed_vals[s];
         dut.clk = 0; dut.eval(); dut.clk = 1; dut.eval();
     }
@@ -674,18 +701,19 @@ int main(int argc, char** argv) {
     }
 
     // Flush peek lines 0..3 from hub (and also trigger final read of LINE_DONE from hub)
-    uint64_t line_turn = 0, line_data = 0, line_atom = 0, line_done = 0;
+    uint64_t line_turn = 0, line_data = 0, line_atom = 0, line_done = 0, line_elev = 0;
     auto peek_hub = [&](int s) -> uint64_t {
         dut.hub_peek_set = s; dut.clk = 0; dut.eval(); return dut.hub_peek_val;
     };
     // Note: Tile 0 wrote LINE_DONE into its own dirty L1D; probe Tile 0 to flush LINE_DONE back to hub!
     dut.hub_en_submit = 0; dut.hub_en_pack = 0; dut.hub_en_gack = 0; dut.t_probe_valid = 0; dut.t_grant_valid = 0;
-    for (int f = 0; f < 40; ++f) {
+    for (int f = 0; f < 46; ++f) {
         dut.clk = 0; dut.eval();
         if (f == 1) { dut.t_probe_valid = 0x1F; for (int i = 0; i < 5; ++i) set_probe(i, SH_BASE + 0x18, 0); }
         else if (f == 6) { dut.t_probe_valid = 0x1F; for (int i = 0; i < 5; ++i) set_probe(i, SH_BASE + 0x08, 0); }
         else if (f == 11) { dut.t_probe_valid = 0x1F; for (int i = 0; i < 5; ++i) set_probe(i, SH_BASE + 0x10, 0); }
         else if (f == 16) { dut.t_probe_valid = 0x1F; for (int i = 0; i < 5; ++i) set_probe(i, SH_BASE + 0x00, 0); }
+        else if (f == 21) { dut.t_probe_valid = 0x1F; for (int i = 0; i < 5; ++i) set_probe(i, SH_BASE + 0x20, 0); }
         else dut.t_probe_valid = 0;
         for (int i = 0; i < 5; ++i) {
             if ((dut.t_rel_valid & (1u << i)) && (dut.t_rel_hasdata & (1u << i))) {
@@ -698,9 +726,11 @@ int main(int argc, char** argv) {
     line_data = r64(SH_BASE + 0x08);
     line_atom = r64(SH_BASE + 0x10);
     line_done = r64(SH_BASE + 0x18);
+    line_elev = r64(SH_BASE + 0x20);
     if (line_turn == 0) line_turn = peek_hub(0);
     if (line_data == init_data) line_data = peek_hub(1);
     if (line_atom == init_atom) line_atom = peek_hub(2);
+    if (line_elev == 0) line_elev = peek_hub(4);
 
     std::printf("HALTED_MASK=0x%x SWMR_VIOL=%llu PROBES=%llu DIRTY_WBS=%llu HUB_GRANTS=%llu\n",
                 (unsigned)dut.t_halted, (unsigned long long)swmr_violations,
@@ -710,9 +740,10 @@ int main(int argc, char** argv) {
                 (unsigned long long)dut.t_commits_0, (unsigned long long)dut.t_commits_1,
                 (unsigned long long)dut.t_commits_2, (unsigned long long)dut.t_commits_3,
                 (unsigned long long)dut.t_commits_4);
-    std::printf("TURN=%llu DATA=0x%016llx ATOM=0x%016llx DONE=0x%016llx\n",
+    std::printf("TURN=%llu DATA=0x%016llx ATOM=0x%016llx DONE=0x%016llx ELEV=0x%llx\n",
                 (unsigned long long)line_turn, (unsigned long long)line_data,
-                (unsigned long long)line_atom, (unsigned long long)line_done);
+                (unsigned long long)line_atom, (unsigned long long)line_done,
+                (unsigned long long)line_elev);
     return (dut.t_halted == 0x1F) ? 0 : 1;
 }
 """
@@ -880,6 +911,7 @@ def main() -> int:
         assert int(good["DATA"], 0) == exp_data, f"DATA mismatch: {good['DATA']} vs 0x{exp_data:016x}"
         assert int(good["ATOM"], 0) == exp_atom, f"ATOM mismatch: {good['ATOM']} vs 0x{exp_atom:016x}"
         assert int(good["DONE"], 0) == exp_done, f"DONE mismatch: {good['DONE']} vs 0x{exp_done:016x}"
+        assert int(good["ELEV"], 0) == 0x1F, f"Not all 5 tiles completed Big-tier elevation: {good}"
 
         # Real snoop-invalidation mutation test: drop CohProbe to dirty AArch64 owner -> stale LINE_DATA!
         mrc, mut = run_sim(["--mutate-drop-probe"])
@@ -892,7 +924,7 @@ def main() -> int:
             f"HETERO_5ISA_COHERENT_SMP_PASS "
             f"(5/5 tiles halted=[RV64,AArch64,LA64,MIPS64r6,x86-64], commits={good['COMMITS']}, "
             f"swmr_viol=0, probes={good['PROBES']}, dirty_wbs={good['DIRTY_WBS']}, hub_grants={good['HUB_GRANTS']}, "
-            f"data=0x{exp_data:016x}, atom=0x{exp_atom:016x}, done=0x{exp_done:016x}, "
+            f"data=0x{exp_data:016x}, atom=0x{exp_atom:016x}, done=0x{exp_done:016x}, elev=0x1f, "
             f"mut_drop_probe_data=0x{mut_data:016x} KILLED)"
         )
     return 0

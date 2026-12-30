@@ -46,9 +46,10 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf binutils-riscv64-unknown-elf cmake ninja-build device-tree-compiler gperf bison flex kconfig-frontends genromfs python3-pip
-      - name: Run FreeRTOS, ThreadX, RT-Thread, NuttX, and Zephyr suites
-        run: python3 run_all.py --profiles freertos,threadx,rtthread,nuttx,zephyr
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf binutils-riscv64-unknown-elf cmake ninja-build device-tree-compiler gperf bison flex kconfig-frontends genromfs python3-pip libxml2-utils python3-ply python3-lxml python3-jinja2 python3-yaml curl
+          python3 -m pip install --break-system-packages --quiet pyfdt
+      - name: Run open-source RTOS and seL4 microkernel suites
+        run: XR_OS_CACHE=/tmp/xr_os_tmp python3 run_all.py --profiles freertos,threadx,rtthread,nuttx,zephyr,ucos2,ucos3,contiki,tencentos,riot,rtems,sel4,sel4_microkit
 
   linux-apps:
     runs-on: ubuntu-26.04
@@ -631,3 +632,48 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/tools/bsc/bin:$PATH"
           python3 run_all.py --profiles ams_cosim,rf_e2e
+
+  oss-vmm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU and RISC-V bare-metal toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf
+      - name: Run RISC-V H-extension Type-1 static-partitioning hypervisor suite
+        run: python3 run_all.py --profiles oss_vmm
+
+  open-nos:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU x86_64, FRRouting, nftables, and OpenWISP netjsonconfig
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 frr nftables iproute2 iputils-ping python3-pip
+          python3 -m pip install --break-system-packages --quiet netjsonconfig
+      - name: Run OpenWrt, OpenWISP, FRRouting eBGP, and SONiC-style VLAN switch suite
+        run: XR_OS_CACHE=/tmp/xr_os_tmp python3 run_all.py --profiles open_nos
+
+  mklink-probe:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install RISC-V bare-metal GCC and pyelftools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-elftools
+      - name: Clone ShouMu SDK dependency
+        run: |
+          set -euo pipefail
+          mkdir -p ~/xr/repos
+          git clone --depth=1 https://github.com/OpenXiRang/shoumu.git "$HOME/xr/repos/shoumu"
+      - name: Run MIT Mklink-AI-Probe, ShouMu SVD/W1C, DWARF, RAM RTT, and CMSIS-DAP v2 suite
+        run: SHOUMU_ROOT="$HOME/xr/repos/shoumu" XR_OS_CACHE=/tmp/xr_os_tmp python3 run_all.py --profiles mklink_probe
