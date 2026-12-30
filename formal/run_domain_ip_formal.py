@@ -220,18 +220,6 @@ def run_one(spec: DomainFormalSpec, env: dict[str, str], xr_repos: pathlib.Path,
 
     eng_desc = "mode prove, abc pdr"
     res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=240)
-    if (res.returncode != 0 or "DONE (PASS" not in res.stdout) and spec.name == "can":
-        # SizedFIFO internal uninitialized memory triggers AIGER 'x' under PDR and UNKNOWN under k-induction;
-        # fall back to bounded SMT BMC (depth=22) for CAN only while keeping 11/12 domain IPs on unbounded PDR prove.
-        sby_txt = (
-            f"[options]\nmode bmc\ndepth 22\n\n"
-            f"[engines]\nsmtbmc {solver}\n\n"
-            "[script]\n" + "\n".join(read_cmds) + f"\nprep -top formal_{spec.name}\n\n"
-            f"[files]\n{file_list}\n"
-        )
-        sby_path.write_text(sby_txt, encoding="utf-8", newline="\n")
-        eng_desc = f"mode bmc depth=22, smtbmc {solver}"
-        res = subprocess.run(["sby", "-f", sby_path.name], cwd=ip_dir, env=env, capture_output=True, text=True, timeout=240)
     if res.returncode != 0 or "DONE (PASS" not in res.stdout:
         raise RuntimeError(f"Formal prove failed for {spec.name}:\n{res.stdout}\n{res.stderr}")
 
@@ -262,16 +250,14 @@ def main() -> int:
     targets = tuple(s for s in SPECS if not args.only or s.name == args.only)
     if not targets:
         raise SystemExit(f"Unknown target: {args.only}")
-    mutate_set = {"gpio", "cordic"}
+    mutate_set = {"gpio", "cordic", "can"}
     mut_cnt = 0
     for spec in targets:
         do_mut = spec.name in mutate_set
         run_one(spec, env, xr_repos, solver, mutate=do_mut)
         if do_mut:
             mut_cnt += 1
-    prove_cnt = sum(1 for s in targets if s.name != "can")
-    bmc_cnt = len(targets) - prove_cnt
-    print(f"ALL_DOMAIN_IP_FORMAL_PASS ({prove_cnt}/{len(targets)} prove + {bmc_cnt} bmc, {mut_cnt}/{mut_cnt} mutants killed)", flush=True)
+    print(f"ALL_DOMAIN_IP_FORMAL_PASS ({len(targets)}/{len(targets)} prove + 0 bmc, {mut_cnt}/{mut_cnt} mutants killed)", flush=True)
     return 0
 
 

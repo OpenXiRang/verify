@@ -27,7 +27,7 @@ EXISTING_36 = {
     "alerthdl", "lcctrl", "otbn", "evunit", "rocc", "tsi",
 }
 NON_FLAT = ("cache", "cohdir", "rvdbg", "qmem", "spis")
-PKG_SBY_10 = ("blitter", "canxl", "dcls", "dsi", "edp", "hrpwm", "isp", "lpddr4", "opi", "sinc3")
+PKG_SBY_10 = ("acmp", "ble", "blitter", "canxl", "dcls", "dsi", "edp", "hrpwm", "isp", "lpddr4", "opi", "sinc3")
 PKG_SBY_P2 = (
     ("ipserial", "spi", "spi_slave.sby"),
     ("ipstorage", "sdhci", "sdhci.sby"),
@@ -932,11 +932,11 @@ def main() -> int:
             results.append(res)
             print(f"[formal-l4] {res[0]}: {'PASS' if res[1] else 'FAIL'} ({res[2]})", flush=True)
 
-    assert len(results) == 77, f"Expected 77 L4 formal targets, got {len(results)}"
+    assert len(results) == 79, f"Expected 79 L4 formal targets, got {len(results)}"
     fails = [r for r in results if not r[1]]
     bmc_cnt = sum(1 for r in results if "bmc-d" in r[2])
     prove_cnt = len(results) - bmc_cnt
-    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS ({prove_cnt} mode prove + {bmc_cnt} heavy-datapath bmc; 56 flat + 5 non-flat + 10 pkg-sby + 6 dual-role IO, 6 mutated)", flush=True)
+    print(f"[formal-l4] summary: {len(results) - len(fails)}/{len(results)} PASS ({prove_cnt} mode prove + {bmc_cnt} heavy-datapath bmc; 56 flat + 5 non-flat + 12 pkg-sby + 6 dual-role IO, 6 mutated)", flush=True)
     if fails:
         for n, _, msg in fails:
             print(f"FAIL {n}: {msg}", file=sys.stderr)

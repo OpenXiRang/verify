@@ -71,6 +71,8 @@ SUITES: dict[str, list[str]] = {
     "difftest_ip": [sys.executable, str(ROOT / "difftest/run_ip_difftest.py")],
     "difftest_upstream_cores": [sys.executable, str(ROOT / "difftest/run_upstream_cores_difftest.py")],
     "mpw_3pdk": [sys.executable, str(ROOT / "mpw/run_mpw_3pdk_check.py")],
+    "ams_cosim": [sys.executable, str(ROOT / "ams/run_ams_cosim.py")],
+    "rf_e2e": [sys.executable, str(ROOT / "rf/run_rf_transceiver_e2e.py")],
     "gls_sdf": [sys.executable, str(ROOT / "gls/run_sdf_gls.py")],
     "shoumu": [sys.executable, str(ROOT / "shoumu/run_shoumu_sdk.py")],
     "jtag_debug": [sys.executable, str(ROOT / "jtag/run_jtag_debug.py")],
