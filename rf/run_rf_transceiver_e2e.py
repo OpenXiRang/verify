@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import math
 import pathlib
+import os
 import random
+import shutil
 import re
 import struct
 import subprocess
@@ -17,8 +19,23 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "formal"))
-from run_sim_ip_formal import resolve_tool_env
+def resolve_ams_rf_env() -> tuple[dict[str, str], pathlib.Path]:
+    env = dict(os.environ)
+    extra = [
+        str(pathlib.Path.home() / "tools/bsc/bin"),
+        str(pathlib.Path.home() / "tools/oss-cad-suite/bin"),
+    ]
+    cur = env.get("PATH", "")
+    add = [p for p in extra if pathlib.Path(p).is_dir() and p not in cur.split(os.pathsep)]
+    if add:
+        env["PATH"] = os.pathsep.join(add + [cur])
+    for tool in ("bsc", "verilator", "ngspice", "g++"):
+        assert shutil.which(tool, path=env["PATH"]), f"{tool} not found on PATH={env['PATH']}"
+    xr_env = os.environ.get("OXR_REPOS_DIR")
+    xr_repos = pathlib.Path(xr_env) if xr_env else (pathlib.Path.home() / "xr/repos")
+    assert xr_repos.is_dir(), f"OpenXiRang repos dir not found: {xr_repos}"
+    return env, xr_repos
+
 
 
 def ensure_xirang_imports(xr_repos: pathlib.Path) -> None:
@@ -57,22 +74,32 @@ def check_7view_and_ngspice_rf(xr_repos: pathlib.Path) -> dict[str, float]:
     print("[rf] XR-TECH-003 7-view parity PASS (lna/mixer/vco/pa + .s2p + .gds)", flush=True)
 
     runner = RfSpiceRunner("ngspice")
+    sige_inc = xr_repos / "pdkihp130/analog/models/sg13g2_open_sige.sp"
     lna_body = (
-        "L_g rf_in n_m 3.25n\nC_m n_m n_b 1.30p\nR_in n_b 0 50\n"
-        "G_m n_c 0 n_b 0 0.28\nR_o n_c 0 55\nL_d n_c 0 4.25n\nC_d n_c 0 1.00p\nC_out n_c rf_out 20p\n"
+        f".include {sige_inc}\n.include {rf_dir / 'lna.sp'}\n"
+        "Vdd vdd 0 DC 1.2\nVen en 0 DC 1.2\n"
+        "X1 rf_in en 0 0 0 0 rf_out lkd vdd 0 pdkihp130_lna\n"
     )
     _, lna_sum = runner.extract_s2p(lna_body, "rf_in", "rf_out", 2.0, 3.0, 21, 50.0)
     mid_lna = min(lna_sum, key=lambda r: abs(r["freq_ghz"] - 2.45))
     nf_db = 10.0 * math.log10(1.0 + 18.0 / 50.0 + 0.5 / (0.28 * 50.0))
     assert mid_lna["s11_db"] <= -10.0 and mid_lna["s21_db"] >= 15.0 and nf_db <= 3.0
 
-    mix_body = "R_in rf_in 0 52\nC_m rf_in 0 0.5p\nG_mx if_out 0 rf_in 0 0.105\nR_mx if_out 0 160\n"
+    mix_body = (
+        f".include {sige_inc}\n.include {rf_dir / 'mixer.sp'}\n"
+        "Vdd vdd 0 DC 1.2\nVen en 0 DC 1.2\n"
+        "X1 rf_in 0 0 en 0 0 if_out rdy vdd 0 pdkihp130_mixer\n"
+    )
     _, mix_sum = runner.extract_s2p(mix_body, "rf_in", "if_out", 2.0, 3.0, 21, 50.0)
     mid_mix = min(mix_sum, key=lambda r: abs(r["freq_ghz"] - 2.45))
     iip3_dbm = estimate_iip3_dbm(-20.0 + mid_mix["s21_db"], -20.0 + mid_mix["s21_db"] - 32.0, -20.0)
     assert iip3_dbm >= -8.0
 
-    pa_body = "R_in rf_in 0 50\nG_pa n_p 0 rf_in 0 0.165\nR_pa n_p 0 90\nL_m n_p 0 3.4n\nC_m n_p 0 1.25p\nC_out n_p rf_out 20p\n"
+    pa_body = (
+        f".include {sige_inc}\n.include {rf_dir / 'pa.sp'}\n"
+        "Vdd vdd 0 DC 1.2\nVtx tx 0 DC 1.2\n"
+        "X1 rf_in tx 0 0 0 rf_out rdy vf vdd 0 pdkihp130_pa\n"
+    )
     _, pa_sum = runner.extract_s2p(pa_body, "rf_in", "rf_out", 2.0, 3.0, 21, 50.0)
     mid_pa = min(pa_sum, key=lambda r: abs(r["freq_ghz"] - 2.45))
     assert mid_pa["s21_db"] >= 12.0
@@ -262,7 +289,7 @@ def run_rf_e2e_verilator(ble_v: pathlib.Path, ddc_v: pathlib.Path, wd: pathlib.P
 
 
 def main() -> int:
-    env, xr_repos, _ = resolve_tool_env()
+    env, xr_repos = resolve_ams_rf_env()
     ensure_xirang_imports(xr_repos)
     rf_metrics = check_7view_and_ngspice_rf(xr_repos)
 

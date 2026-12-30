@@ -16,8 +16,23 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "formal"))
-from run_sim_ip_formal import resolve_tool_env
+def resolve_ams_rf_env() -> tuple[dict[str, str], pathlib.Path]:
+    env = dict(os.environ)
+    extra = [
+        str(pathlib.Path.home() / "tools/bsc/bin"),
+        str(pathlib.Path.home() / "tools/oss-cad-suite/bin"),
+    ]
+    cur = env.get("PATH", "")
+    add = [p for p in extra if pathlib.Path(p).is_dir() and p not in cur.split(os.pathsep)]
+    if add:
+        env["PATH"] = os.pathsep.join(add + [cur])
+    for tool in ("bsc", "verilator", "ngspice", "g++"):
+        assert shutil.which(tool, path=env["PATH"]), f"{tool} not found on PATH={env['PATH']}"
+    xr_env = os.environ.get("OXR_REPOS_DIR")
+    xr_repos = pathlib.Path(xr_env) if xr_env else (pathlib.Path.home() / "xr/repos")
+    assert xr_repos.is_dir(), f"OpenXiRang repos dir not found: {xr_repos}"
+    return env, xr_repos
+
 
 # Locate xirang packages from sibling checkout or installed site-packages
 def ensure_xirang_imports(xr_repos: pathlib.Path) -> None:
@@ -68,15 +83,14 @@ def check_6view_parity(xr_repos: pathlib.Path) -> None:
 
 
 def verify_bgr_ngspice(xr_repos: pathlib.Path) -> float:
-    model_txt = (xr_repos / "pdksky130/analog/models/sky130_fd_pr_open.sp").read_text(encoding="utf-8")
-    deck = f"""* Sky130 BGR temp sweep
-{model_txt}
+    model_p = xr_repos / "pdksky130/analog/models/sky130_fd_pr_open.sp"
+    bgr_p = xr_repos / "pdksky130/analog/bgr.sp"
+    deck = f"""* Sky130 BGR temp sweep (direct on-disk subckt)
+.include {model_p}
+.include {bgr_p}
 VDD vdd 0 DC 1.8
-Q1 0 0 ne1 pnp_05v5 1
-Q2 0 0 ne2 pnp_05v5 8
-I1 vdd ne1 10u
-I2 vdd ne2 10u
-Ebg vref 0 value={{v(ne1) + 9.25*(v(ne1)-v(ne2))}}
+Ven en 0 DC 1.8
+Xbgr en 0 0 0 0 vref vptat ok vdd 0 pdksky130_bgr
 Rload vref 0 100k
 .control
 set temp = -40
@@ -288,7 +302,7 @@ def run_verilator_acmp(vfile: pathlib.Path, wd: pathlib.Path) -> tuple[bool, boo
 
 
 def main() -> int:
-    env, xr_repos, _ = resolve_tool_env()
+    env, xr_repos = resolve_ams_rf_env()
     ensure_xirang_imports(xr_repos)
     check_6view_parity(xr_repos)
     vref = verify_bgr_ngspice(xr_repos)

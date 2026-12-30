@@ -33,6 +33,7 @@
 <tr><td align="center" valign="middle"><small><small>JTAG &amp; Debug</small></small></td><td align="center" valign="middle"><small><small><code>jtag_debug</code></small></small></td><td align="center" valign="middle"><small><small>IEEE 1149.1 <code>jtagenum</code>, OpenOCD, <code>gdb-multiarch</code> RSP &amp; <code>sby</code> on <code>rvdbg</code> + <code>hazard3</code></small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>ShouMu SDK</small></small></td><td align="center" valign="middle"><small><small><code>shoumu</code></small></small></td><td align="center" valign="middle"><small><small><code>dts</code>/<code>svd</code>/<code>zig</code>/<code>rustc</code> + <code>-Wall -Werror</code> C firmware on real <code>soc-mcu</code> Bluesim RTL</small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>EDA / MLVP / TSV</small></small></td><td align="center" valign="middle"><small><small><code>eda-mlvp-ci</code> (8/8)</small></small></td><td align="center" valign="middle"><small><small>Verilator, Verible, Yosys, SBY, cocotb, EBMC, Picker/Toffee/UCAgent, TSV lint/schema/join</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>AMS &amp; SiGe RF</small></small></td><td align="center" valign="middle"><small><small><code>ams_cosim</code> · <code>rf_e2e</code></small></small></td><td align="center" valign="middle"><small><small>6-view Sky130/IHP130 AMS + Verilator/ngspice SAR ADC/ACMP, 7-view 2.4 GHz SiGe RF + BLE 5.4 E2E</small></small></td></tr>
 </table>
 </div>
 
