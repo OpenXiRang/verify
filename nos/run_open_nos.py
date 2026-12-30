@@ -164,7 +164,7 @@ def run_cmd(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
 def run_frr_sonic_netns() -> None:
     ns_list = ["xr_rtr1", "xr_sw", "xr_rtr2"]
     frr_tmp = pathlib.Path(tempfile.mkdtemp(prefix="xr_frr_"))
-    daemons = []
+    supervisors: list[subprocess.Popen[str]] = []
     use_sudo = os.geteuid() != 0
 
     def pfx(cmd: list[str]) -> list[str]:
@@ -172,6 +172,36 @@ def run_frr_sonic_netns() -> None:
 
     def ns_exec(ns: str, cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
         return run_cmd(pfx(["ip", "netns", "exec", ns] + cmd), check=check)
+
+    supervisor_script = r"""
+set -euo pipefail
+stage_dir="$1"
+mount -t tmpfs -o mode=0755,size=16m tmpfs /etc/frr
+mount -t tmpfs -o mode=0755,size=16m tmpfs /run/frr
+chown frr:frr /etc/frr /run/frr
+chmod 0755 /etc/frr /run/frr
+cp "$stage_dir/zebra.conf" /etc/frr/zebra.conf
+cp "$stage_dir/bgpd.conf" /etc/frr/bgpd.conf
+chown frr:frr /etc/frr/zebra.conf /etc/frr/bgpd.conf
+chmod 0640 /etc/frr/zebra.conf /etc/frr/bgpd.conf
+z_pid=""
+b_pid=""
+cleanup() {
+  if [ -n "$b_pid" ]; then kill -TERM "$b_pid" 2>/dev/null || true; fi
+  if [ -n "$z_pid" ]; then kill -TERM "$z_pid" 2>/dev/null || true; fi
+  wait 2>/dev/null || true
+}
+trap cleanup EXIT TERM INT
+/usr/lib/frr/zebra -f /etc/frr/zebra.conf -i /run/frr/zebra.pid -z /run/frr/zserv.api --vty_socket /run/frr &
+z_pid=$!
+for _ in $(seq 1 20); do
+  if [ -S /run/frr/zserv.api ]; then break; fi
+  sleep 0.05
+done
+/usr/lib/frr/bgpd -f /etc/frr/bgpd.conf -i /run/frr/bgpd.pid -z /run/frr/zserv.api --vty_socket /run/frr -p 179 &
+b_pid=$!
+cat >/dev/null || true
+"""
 
     try:
         for ns in ns_list:
@@ -218,16 +248,13 @@ def run_frr_sonic_netns() -> None:
         ns_exec("xr_rtr2", ["ip", "addr", "add", "10.255.0.2/32", "dev", "lo"])
         ns_exec("xr_rtr2", ["ip", "link", "set", "eth0", "up"])
 
-        # Start real FRRouting zebra + bgpd (with RFC 8212 `no bgp ebgp-requires-policy`)
-        for idx, (ns, asn, peer_asn, self_lo, peer_ip, peer_lo) in enumerate([
+        # Start real FRRouting zebra + bgpd in private mount namespaces using canonical /etc/frr & /run/frr paths
+        for ns, asn, peer_asn, self_lo, peer_ip, _peer_lo in [
             ("xr_rtr1", 65001, 65002, "10.255.0.1", "192.0.2.2", "10.255.0.2"),
             ("xr_rtr2", 65002, 65001, "10.255.0.2", "192.0.2.1", "10.255.0.1"),
-        ]):
+        ]:
             d = frr_tmp / ns
             d.mkdir(parents=True, exist_ok=True)
-            os.chmod(frr_tmp, 0o755)
-            os.chmod(d, 0o777)
-            run_cmd(pfx(["chown", "-R", "frr:frr", str(d)]), check=False)
             zebra_conf = d / "zebra.conf"
             zebra_conf.write_text(f"hostname {ns}\n", encoding="utf-8", newline="\n")
             bgpd_conf = d / "bgpd.conf"
@@ -247,26 +274,18 @@ def run_frr_sonic_netns() -> None:
             )
             os.chmod(zebra_conf, 0o644)
             os.chmod(bgpd_conf, 0o644)
-            z_proc = subprocess.Popen(pfx([
-                "ip", "netns", "exec", ns,
-                "/usr/lib/frr/zebra",
-                "-f", str(zebra_conf),
-                "-i", str(d / "zebra.pid"),
-                "-z", str(d / "zserv.api"),
-                "--vty_socket", str(d),
-            ]), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            daemons.append(z_proc)
-            time.sleep(0.4)
-            b_proc = subprocess.Popen(pfx([
-                "ip", "netns", "exec", ns,
-                "/usr/lib/frr/bgpd",
-                "-f", str(bgpd_conf),
-                "-i", str(d / "bgpd.pid"),
-                "-z", str(d / "zserv.api"),
-                "--vty_socket", str(d),
-                "-p", "179",
-            ]), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            daemons.append(b_proc)
+            sup = subprocess.Popen(
+                pfx([
+                    "ip", "netns", "exec", ns,
+                    "unshare", "-m", "--propagation", "private",
+                    "bash", "-c", supervisor_script, "xr-frr-sup", str(d),
+                ]),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            supervisors.append(sup)
 
         # Wait up to 20s for dynamic eBGP route convergence in kernel FIB
         deadline = time.monotonic() + 20.0
@@ -283,11 +302,18 @@ def run_frr_sonic_netns() -> None:
             print(f"[DEBUG] l2_ping rc={l2_ping.returncode}: {l2_ping.stdout.strip()}")
             print(f"[DEBUG] r1_rt:\n{ns_exec('xr_rtr1', ['ip', 'route'], check=False).stdout}")
             print(f"[DEBUG] r2_rt:\n{ns_exec('xr_rtr2', ['ip', 'route'], check=False).stdout}")
-            for i, p in enumerate(daemons):
-                p.poll()
-                if p.returncode is not None:
-                    out = p.stdout.read() if p.stdout else ""
-                    print(f"[DEBUG] daemon[{i}] exited rc={p.returncode}: {out.strip()}")
+            for i, p in enumerate(supervisors):
+                try:
+                    if p.stdin:
+                        p.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    p.wait(timeout=3)
+                except Exception:
+                    p.kill()
+                out = p.stdout.read() if p.stdout else ""
+                print(f"[DEBUG] supervisor[{i}] rc={p.returncode}: {out.strip()}")
             raise RuntimeError("FRRouting eBGP routes did not converge in kernel FIB")
 
         ping_res = ns_exec("xr_rtr1", ["ping", "-c", "2", "-W", "2", "-I", "10.255.0.1", "10.255.0.2"])
@@ -297,9 +323,13 @@ def run_frr_sonic_netns() -> None:
         nft_out = ns_exec("xr_sw", ["nft", "list", "counter", "inet", "xr_acl", "fwd_cnt"], check=False).stdout
         print(f"[OPEN-NOS] FRR eBGP converged + ping 0% loss; nftables fwd_cnt: {nft_out.strip()}")
     finally:
-        for p in daemons:
+        for p in supervisors:
             try:
-                p.terminate()
+                if p.stdin and not p.stdin.closed:
+                    p.stdin.close()
+            except Exception:
+                pass
+            try:
                 p.wait(timeout=3)
             except Exception:
                 try:
@@ -307,9 +337,12 @@ def run_frr_sonic_netns() -> None:
                 except Exception:
                     pass
         for ns in ns_list:
+            pids_res = run_cmd(pfx(["ip", "netns", "pids", ns]), check=False)
+            for pid in (pids_res.stdout or "").split():
+                if pid.isdigit():
+                    run_cmd(pfx(["kill", "-TERM", pid]), check=False)
             run_cmd(pfx(["ip", "netns", "del", ns]), check=False)
         shutil.rmtree(frr_tmp, ignore_errors=True)
-
 
 def main() -> int:
     cache_root = pathlib.Path(os.environ.get("XR_OS_CACHE", str(pathlib.Path.home() / ".cache/xr-os")))

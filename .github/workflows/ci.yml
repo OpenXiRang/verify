@@ -669,7 +669,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-elftools
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf python3-pip
+          python3 -m pip install --break-system-packages --quiet pyelftools
       - name: Clone ShouMu SDK dependency
         run: |
           set -euo pipefail
