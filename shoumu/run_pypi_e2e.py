@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clean-room external-user E2E installing published PyPI xirang==0.7.0 only."""
+"""Clean-room external-user E2E installing published PyPI xirang==0.7.1 only."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-TARGET_VERSION = "0.7.0"
+TARGET_VERSION = "0.7.1"
 
 
 def _clean_env() -> dict[str, str]:
@@ -193,7 +193,7 @@ def main() -> int:
                 proc.kill()
                 proc.wait(timeout=5)
 
-    print("[pypi_e2e] PYPI_XIRANG_0_7_0_BLACKBOX_E2E_PASS", flush=True)
+    print("[pypi_e2e] PYPI_XIRANG_0_7_1_BLACKBOX_E2E_PASS", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="smu_pypi_e2e_") as td2:
         tmp2 = pathlib.Path(td2)

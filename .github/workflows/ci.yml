@@ -186,7 +186,7 @@ jobs:
           set -euo pipefail
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
-          pip install -q --break-system-packages -e ~/xr/xirang
+          pip install -q --break-system-packages -e ~/xr/xirang amaranth
           for r in xrabi xrmath xrchan xrtrust xrphy amba tilelink wishbone avalon obi xbar bridge noc busprobe ucie ipmem ipirq iptimer ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel ipmedia ipnet rvcore aacore lacore mpcore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
@@ -209,8 +209,10 @@ jobs:
       - name: Run Lean 4 zero-shadow lockstep and native TickIR proofs
         run: |
           set -euo pipefail
-          export PATH="$HOME/.elan/bin:$HOME/tools/oss-cad-suite/bin:$HOME/tools/spike/bin:$PATH"
+          export PATH="$HOME/.elan/bin:$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$HOME/tools/spike/bin:$PATH"
           python3 formal/run_lean4_zero_shadow.py
+          python3 formal/run_rvcore_sail_refinement.py
+          python3 formal/run_11hdl_tickir_matrix.py
 
   arch-isa:
     runs-on: ubuntu-26.04
