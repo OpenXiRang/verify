@@ -304,8 +304,9 @@ def main() -> int:
                         pass
                     time.sleep(2.0)
 
+            norm_live = text.replace("\r", "")
             if shell_ready and services_ok and gui_ok and all(
-                tok in text for tok in ("OHOS_STD_PORT_PASS", "OHOS_STD_SYS_PASS", "OHOS_STD_DRV_PASS", "OHOS_STD_APP_PASS")
+                f"\n{tok}" in norm_live for tok in ("OHOS_STD_PORT_PASS", "OHOS_STD_SYS_PASS", "OHOS_STD_DRV_PASS", "OHOS_STD_APP_PASS")
             ):
                 break
             if proc.poll() is not None:

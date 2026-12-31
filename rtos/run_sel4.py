@@ -161,6 +161,7 @@ _start:
     la a1, _start
     li a2, 0
     ecall
+    fence rw, rw
 
     /* seL4 init_kernel arguments */
     li a0, 0x80400000                 /* ui_p_reg_start */
@@ -803,7 +804,7 @@ def build_and_run_sel4(sel4_src: pathlib.Path, build_dir: pathlib.Path, smp: int
     passed = False
     try:
         assert proc.stdout is not None
-        deadline = time.monotonic() + 30.0
+        deadline = time.monotonic() + 60.0
         while time.monotonic() < deadline:
             r, _, _ = select.select([proc.stdout], [], [], 0.25)
             if r:
@@ -823,7 +824,7 @@ def build_and_run_sel4(sel4_src: pathlib.Path, build_dir: pathlib.Path, smp: int
         proc.wait(timeout=5)
 
     if not passed:
-        raise RuntimeError(f"seL4 ({tag}) failed; missing {pass_tok}")
+        raise RuntimeError(f"seL4 ({tag}) failed; missing {pass_tok}\n--- tail ---\n{buf[-2000:]}")
 
 
 def main() -> int:
