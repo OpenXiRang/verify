@@ -213,6 +213,7 @@ jobs:
           python3 formal/run_lean4_zero_shadow.py
           python3 formal/run_rvcore_sail_refinement.py
           python3 formal/run_11hdl_tickir_matrix.py
+          python3 formal/run_burch_dill_refinement.py
 
   arch-isa:
     runs-on: ubuntu-26.04
