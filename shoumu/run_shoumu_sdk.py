@@ -25,7 +25,7 @@ def _find_xirang_root() -> pathlib.Path:
         pathlib.Path.home() / "xr/xirang",
         pathlib.Path("/tmp/xr/xirang"),
     ):
-        if cand and (cand / "packages/xirang/src/xirang/cli.py").is_file():
+        if cand and (cand / "src/xirang/cli.py").is_file():
             return cand
     raise SystemExit("Cannot locate OpenXiRang/xirang checkout (set XIRANG_ROOT)")
 
@@ -82,7 +82,7 @@ def _run(cmd: list[str], cwd: pathlib.Path | None = None, env: dict[str, str] | 
 def main() -> int:
     xirang_root = _find_xirang_root()
     repos_root = _find_repos_root()
-    py_parts = [str(p) for p in sorted((xirang_root / "packages").glob("*/src"))]
+    py_parts = [str(xirang_root / "src")]
     for smu_cand in (pathlib.Path.home() / "xr/shoumu/src", repos_root / "shoumu/src"):
         if (smu_cand / "shoumu/__init__.py").is_file():
             py_parts.insert(0, str(smu_cand))

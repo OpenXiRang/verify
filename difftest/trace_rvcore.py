@@ -18,7 +18,7 @@ def run_rvcore_trace(hexf: pathlib.Path, tohost: int, halt_pc: int, work: pathli
 
     env = os.environ.copy()
     env["PATH"] = f"{pathlib.Path.home() / 'tools/bsc/bin'}:{pathlib.Path.home() / 'xr/xirang/.venv/bin'}:{env.get('PATH', '')}"
-    pkg_srcs = [str(p) for p in sorted((pathlib.Path.home() / "xr/xirang/packages").glob("*/src"))]
+    pkg_srcs = [str(pathlib.Path.home() / "xr/xirang/src")]
     if pkg_srcs:
         env["PYTHONPATH"] = ":".join(pkg_srcs + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
 

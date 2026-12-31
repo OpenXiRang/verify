@@ -129,10 +129,10 @@ def resolve_tool_env() -> tuple[dict[str, str], pathlib.Path, pathlib.Path]:
         env["PATH"] = ":".join(extra_bins + [env.get("PATH", "")])
 
     xr_root = pathlib.Path(env.get("XR_ROOT", home / "xr"))
-    if not (xr_root / "xirang/packages").is_dir():
+    if not (xr_root / "xirang/src").is_dir():
         xr_root = ROOT.parent.parent
     xr_repos = xr_root / "repos"
-    xr_pkgs = sorted(str(p / "src") for p in (xr_root / "xirang/packages").iterdir() if (p / "src").is_dir())
+    xr_pkgs = [str(xr_root / "xirang/src")]
     py_path = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = ":".join(xr_pkgs + ([py_path] if py_path else []))
 

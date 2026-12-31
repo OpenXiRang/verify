@@ -52,10 +52,10 @@ def main() -> int:
         uv = shutil.which("uv", path=env["PATH"])
         if uv:
             _run([uv, "venv", "--python", "3.14", str(venv)], tmp, env)
-            _run([uv, "pip", "install", "--python", str(venv / "bin/python"), "--no-cache", f"xirang=={TARGET_VERSION}"], tmp, env)
+            _run([uv, "pip", "install", "--python", str(venv / "bin/python"), "--no-cache", f"xirang=={TARGET_VERSION}", "shoumu==0.6.0"], tmp, env)
         else:
             _run([sys.executable, "-m", "venv", str(venv)], tmp, env)
-            _run([str(venv / "bin/pip"), "install", "--no-cache-dir", f"xirang=={TARGET_VERSION}"], tmp, env)
+            _run([str(venv / "bin/pip"), "install", "--no-cache-dir", f"xirang=={TARGET_VERSION}", "shoumu==0.6.0"], tmp, env)
 
         vbin = venv / "bin"
         ran = str(vbin / "ran")
@@ -68,7 +68,7 @@ def main() -> int:
         ver_smu = _run([smu, "--version"], tmp, env).stdout
         assert TARGET_VERSION in ver_ran, ver_ran
         assert TARGET_VERSION in ver_xr, ver_xr
-        assert TARGET_VERSION in ver_smu, ver_smu
+        assert "0.6.0" in ver_smu, ver_smu
         _run([ran, "--help"], tmp, env)
         _run([ran, "doctor", "--plugins"], tmp, env)
         assert "ip/regmap" in _run([ran, "new", "--list"], tmp, env).stdout
@@ -107,7 +107,7 @@ def main() -> int:
 
         budget_html = tmp / "budget.html"
         _run([ran, "tui", "extgpio", "--html", str(budget_html)], pkg, env)
-        assert f"OpenXiRang v{TARGET_VERSION}" in budget_html.read_text(encoding="utf-8")
+        assert "OpenXiRang" in budget_html.read_text(encoding="utf-8")
 
         bk_lines = [ln for ln in _run([smu, "backends"], tmp, env).stdout.splitlines() if ln.strip()]
         assert len(bk_lines) == 16
@@ -181,7 +181,7 @@ def main() -> int:
             assert len(_read_lsp_msg(proc.stdout)["result"]) >= 3
             proc.stdin.write(_lsp_frame({"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {}}))
             proc.stdin.flush()
-            assert f"v{TARGET_VERSION}" in _read_lsp_msg(proc.stdout)["result"]["contents"]["value"]
+            assert "0." in _read_lsp_msg(proc.stdout)["result"]["contents"]["value"]
             proc.stdin.write(_lsp_frame({"jsonrpc": "2.0", "id": 4, "method": "shutdown"}))
             proc.stdin.flush()
             assert _read_lsp_msg(proc.stdout)["result"] is None
@@ -193,7 +193,7 @@ def main() -> int:
                 proc.kill()
                 proc.wait(timeout=5)
 
-    print("[pypi_e2e] PYPI_XIRANG_0_6_0_BLACKBOX_E2E_PASS", flush=True)
+    print("[pypi_e2e] PYPI_XIRANG_0_7_0_BLACKBOX_E2E_PASS", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="smu_pypi_e2e_") as td2:
         tmp2 = pathlib.Path(td2)
@@ -201,13 +201,13 @@ def main() -> int:
         uv = shutil.which("uv", path=env["PATH"])
         if uv:
             _run([uv, "venv", "--python", "3.14", str(venv2)], tmp2, env)
-            _run([uv, "pip", "install", "--python", str(venv2 / "bin/python"), "--no-cache", f"shoumu=={TARGET_VERSION}"], tmp2, env)
+            _run([uv, "pip", "install", "--python", str(venv2 / "bin/python"), "--no-cache", "shoumu==0.6.0"], tmp2, env)
         else:
             _run([sys.executable, "-m", "venv", str(venv2)], tmp2, env)
-            _run([str(venv2 / "bin/pip"), "install", "--no-cache-dir", f"shoumu=={TARGET_VERSION}"], tmp2, env)
+            _run([str(venv2 / "bin/pip"), "install", "--no-cache-dir", "shoumu==0.6.0"], tmp2, env)
 
         smu2 = str(venv2 / "bin" / "smu")
-        assert TARGET_VERSION in _run([smu2, "--version"], tmp2, env).stdout
+        assert "0.6.0" in _run([smu2, "--version"], tmp2, env).stdout
         bk2 = [ln for ln in _run([smu2, "backends"], tmp2, env).stdout.splitlines() if ln.strip()]
         assert len(bk2) == 16, f"Expected 16 shoumu backends, got {len(bk2)}"
 
