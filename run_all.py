@@ -113,6 +113,17 @@ SUITES: dict[str, list[str]] = {
     "pypi_e2e": [sys.executable, str(ROOT / "shoumu/run_pypi_e2e.py")],
     "sdf_gls": [sys.executable, str(ROOT / "gls/run_sdf_gls.py")],
     "serdes": [sys.executable, str(ROOT / "serdes/run_serdes_e2e.py")],
+    "rtos_bench": [sys.executable, str(ROOT / "rtos/run_rtos_bench.py")],
+    "ebpf": [sys.executable, str(ROOT / "os/run_ebpf.py")],
+    "topo_ip_diff": [sys.executable, str(ROOT / "difftest/run_topo_ip_diff.py")],
+    "sonic_carrier": [sys.executable, str(ROOT / "nos/run_sonic.py")],
+    "redox": [sys.executable, str(ROOT / "os/run_redox.py")],
+    "plan9_9front": [sys.executable, str(ROOT / "os/run_9front.py")],
+    "haiku": [sys.executable, str(ROOT / "os/run_haiku.py")],
+    "illumos": [sys.executable, str(ROOT / "os/run_illumos.py")],
+    "bsdrp": [sys.executable, str(ROOT / "nos/run_bsdrp.py")],
+    "opnsense": [sys.executable, str(ROOT / "nos/run_opnsense.py")],
+    "vyos": [sys.executable, str(ROOT / "nos/run_vyos.py")],
 }
 
 PRESETS: dict[str, list[str]] = {
@@ -169,6 +180,9 @@ PRESETS: dict[str, list[str]] = {
     ],
     "win_mac_android": [
         "android", "reactos_nt", "windows_native", "macos_native",
+    ],
+    "ecosystem_os_nos": [
+        "openharmony_std", "redox", "plan9_9front", "haiku", "illumos", "bsdrp", "opnsense", "vyos",
     ],
     "fast": [
         "vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx",

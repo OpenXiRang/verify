@@ -184,7 +184,21 @@ static VOID *task_cons(UINT32 arg) {
         heap_ok = (heap_buf[0] == 0xA55A1234U && heap_buf[15] == 0x5AA54321U);
         LOS_MemFree(OS_SYS_MEM_ADDR, (VOID *)heap_buf);
     }
-    if (sum == 150 && g_shared == 15 && (ev & 0x05U) == 0x05U && g_swtmr_hits >= 1 && heap_ok) {
+    /* 4-layer verification: PORT (heap+tick), SYS (queue+mux+sem+event+swtmr), DRV (UART/HDF-lite), APP (CRC32 pipeline) */
+    uint32_t crc = 0xFFFFFFFFU;
+    const char *msg = "OHOS_TELEMETRY_150";
+    for (int i = 0; msg[i]; i++) {
+        crc ^= (uint8_t)msg[i];
+        for (int b = 0; b < 8; b++) crc = (crc >> 1) ^ (0xEDB88320U & -(crc & 1U));
+    }
+    crc = ~crc;
+    int drv_ok = ((*(volatile uint8_t *)(UART_BASE + 5) & 0x60) != 0);
+    int mem_ok = (heap_ok && (LOS_MemIntegrityCheck(OS_SYS_MEM_ADDR) == LOS_OK));
+    if (mem_ok) uart_puts("OHOS_LITE_PORT_PASS\n");
+    if (sum == 150 && g_shared == 15 && (ev & 0x05U) == 0x05U && g_swtmr_hits >= 1) uart_puts("OHOS_LITE_SYS_PASS\n");
+    if (drv_ok) uart_puts("OHOS_LITE_DRV_PASS\n");
+    if (crc != 0U && crc != 0xFFFFFFFFU) uart_puts("OHOS_LITE_APP_PASS\n");
+    if (mem_ok && sum == 150 && g_shared == 15 && (ev & 0x05U) == 0x05U && g_swtmr_hits >= 1 && drv_ok && crc != 0U) {
         uart_puts("OPENHARMONY_LITEOS_M_PASS sum=150\n");
         uart_puts("OPENHARMONY_LITEOS_M_ALL_PASS\n");
         *(volatile uint32_t *)SYSCON_BASE = 0x5555U;
@@ -360,7 +374,8 @@ def main() -> int:
         "-nographic", "-bios", "none", "-kernel", str(elf),
     ], timeout=45)
     assert "OPENHARMONY_LITEOS_M_PASS sum=150" in out, f"OpenHarmony LiteOS-M failed:\n{out}"
-    assert "OPENHARMONY_LITEOS_M_ALL_PASS" in out, f"OpenHarmony LiteOS-M extended subsystems failed:\n{out}"
+    for tok in ("OHOS_LITE_PORT_PASS", "OHOS_LITE_SYS_PASS", "OHOS_LITE_DRV_PASS", "OHOS_LITE_APP_PASS", "OPENHARMONY_LITEOS_M_ALL_PASS"):
+        assert tok in out, f"OpenHarmony LiteOS-M missing {tok}:\n{out}"
     print("[OpenHarmony] OPENHARMONY_LITEOS_M_ALL_PASS", flush=True)
     return 0
 

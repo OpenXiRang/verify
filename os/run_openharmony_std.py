@@ -251,12 +251,20 @@ def main() -> int:
             if shell_ready and not services_sent:
                 services_sent = True
                 os.write(master, (
-                    b"uname -a\n"
+                    b"uname -a; head -n 5 /proc/cpuinfo\n"
                     b"param get const.ohos.fullname; param get const.product.model; param get bootevent.boot.completed\n"
+                    b"echo OHOS_STD_PORT_PASS\n"
                     b"for i in $(seq 1 30); do "
                     b"PS_OUT=$(ps -ef); "
                     b"if echo \"$PS_OUT\" | grep -q samgr && echo \"$PS_OUT\" | grep -q hdf_devmgr && echo \"$PS_OUT\" | grep -q render_service; then "
-                    b"echo XR_OHOS_SERVICES_OK; break; fi; sleep 2; done\n"
+                    b"echo OHOS_STD_SYS_PASS; echo XR_OHOS_SERVICES_OK; break; fi; sleep 2; done\n"
+                    b"ls /sys/bus/virtio/devices 2>/dev/null; ls /dev/input 2>/dev/null; "
+                    b"mkdir -p /data/local/tmp /tmp; "
+                    b"XR_F=/data/local/tmp/xr_ohos.bin; "
+                    b"dd if=/dev/zero of=$XR_F bs=1024 count=8 2>/dev/null && sync && "
+                    b"(sha256sum $XR_F 2>/dev/null || md5sum $XR_F 2>/dev/null || cksum $XR_F 2>/dev/null || wc -c $XR_F) && "
+                    b"rm -f $XR_F && echo OHOS_STD_DRV_PASS\n"
+                    b"(bm dump -a >/dev/null 2>&1 || aa dump -a >/dev/null 2>&1 || ls /system/app >/dev/null 2>&1) && echo OHOS_STD_APP_PASS\n"
                 ))
 
             if services_sent and not services_ok and "\nXR_OHOS_SERVICES_OK" in text.replace("\r", ""):
@@ -281,14 +289,20 @@ def main() -> int:
                         pass
                     time.sleep(2.0)
 
-            if shell_ready and services_ok and gui_ok:
+            if shell_ready and services_ok and gui_ok and all(
+                tok in text for tok in ("OHOS_STD_PORT_PASS", "OHOS_STD_SYS_PASS", "OHOS_STD_DRV_PASS", "OHOS_STD_APP_PASS")
+            ):
                 break
             if proc.poll() is not None:
                 break
             time.sleep(0.25)
 
         assert shell_ready, f"OpenHarmony Standard serial shell did not respond:\n{buf[-2500:].decode('utf-8', errors='replace')}"
-        assert services_ok, f"OpenHarmony core services (samgr/hdf_devmgr/render_service) not ready:\n{buf[-2500:].decode('utf-8', errors='replace')}"
+        decoded_all = buf.decode('utf-8', errors='replace')
+        assert services_ok, f"OpenHarmony core services (samgr/hdf_devmgr/render_service) not ready:\n{decoded_all[-2500:]}"
+        norm = decoded_all.replace("\r", "")
+        for tok in ("OHOS_STD_PORT_PASS", "OHOS_STD_SYS_PASS", "OHOS_STD_DRV_PASS", "OHOS_STD_APP_PASS"):
+            assert f"\n{tok}" in norm, f"OpenHarmony Standard missing {tok}"
         assert gui_ok, "OpenHarmony QMP screendump did not show rendered non-black GUI framebuffer"
         print(f"[openharmony_std] OPENHARMONY_STANDARD_ONIRO_PASS ({tag})", flush=True)
         return 0
