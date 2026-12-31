@@ -10,6 +10,8 @@ on:
 
 jobs:
   os-nos-matrix:
+    env:
+      GH_TOKEN: ${{ github.token }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:

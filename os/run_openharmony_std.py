@@ -39,6 +39,21 @@ def find_image_dir(base: pathlib.Path) -> pathlib.Path | None:
     return None
 
 
+
+def download_github_asset(url: str, dest: pathlib.Path, repo: str, tag: str, asset: str) -> None:
+    res = subprocess.run(
+        ["curl", "-fSL", "--retry", "3", "--retry-all-errors", "--connect-timeout", "20",
+         "-A", "Mozilla/5.0 (X11; Linux x86_64) OpenXiRang-Verify/1.0", "-o", str(dest), url],
+        check=False,
+    )
+    if res.returncode != 0 and shutil.which("gh"):
+        subprocess.run(
+            ["gh", "release", "download", tag, "-R", repo, "-p", asset, "-O", str(dest), "--clobber"],
+            check=True,
+        )
+    elif res.returncode != 0:
+        raise RuntimeError(f"Download failed rc={res.returncode}: {url}")
+
 def ensure_oniro_images() -> tuple[pathlib.Path, str]:
     cache = CACHE_ROOT / "openharmony-oniro-x86_64"
     ready = cache / ".ready"
@@ -51,7 +66,7 @@ def ensure_oniro_images() -> tuple[pathlib.Path, str]:
     cache.mkdir(parents=True, exist_ok=True)
     zip_path = cache / "oniro_emulator.zip"
     print(f"[openharmony_std] Downloading Oniro v7.0.5 x86_64 emulator from {ONIRO_URL}...", flush=True)
-    subprocess.run(["curl", "-fSL", "--retry", "3", "--connect-timeout", "20", "-o", str(zip_path), ONIRO_URL], check=True)
+    download_github_asset(ONIRO_URL, zip_path, "eclipse-oniro4openharmony/device_board_oniro", "v7.0.5", "oniro_emulator.zip")
     subprocess.run(["unzip", "-q", "-o", str(zip_path), "-d", str(cache)], check=True)
     zip_path.unlink(missing_ok=True)
     img_dir = find_image_dir(cache)
@@ -72,7 +87,7 @@ def ensure_ohos_qemu_images() -> tuple[pathlib.Path, str]:
     cache.mkdir(parents=True, exist_ok=True)
     tgz_path = cache / "ohos_qemu.tar.gz"
     print(f"[openharmony_std] Downloading ohos-qemu v20261213 x86_64 from {OHOS_QEMU_URL}...", flush=True)
-    subprocess.run(["curl", "-fSL", "--retry", "3", "--connect-timeout", "20", "-o", str(tgz_path), OHOS_QEMU_URL], check=True)
+    download_github_asset(OHOS_QEMU_URL, tgz_path, "harmony-contrib/ohos-qemu", "v20261213", "openharmony-qemu-x86_64-x86_64_virt-2in1.tar.gz")
     subprocess.run(["tar", "-xzf", str(tgz_path), "-C", str(cache)], check=True)
     tgz_path.unlink(missing_ok=True)
     img_dir = find_image_dir(cache)

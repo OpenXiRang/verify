@@ -36,7 +36,7 @@ def fetch_redox_image(cache: pathlib.Path) -> pathlib.Path:
     fname = m.group(1)
     zst = cache / fname
     print(f"[redox] Downloading {BASE_URL + fname}...", flush=True)
-    subprocess.run(["curl", "-fSL", "--retry", "3", "-o", str(zst), BASE_URL + fname], check=True)
+    subprocess.run(["curl", "-fSL", "--retry", "3", "--retry-all-errors", "-A", "Mozilla/5.0 (X11; Linux x86_64) OpenXiRang-Verify/1.0", "-o", str(zst), BASE_URL + fname], check=True)
     sums = curl_text(BASE_URL + "SHA256SUM")
     for line in sums.splitlines():
         if fname in line:
