@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clean-room external-user E2E installing published PyPI xirang==0.6.0 only."""
+"""Clean-room external-user E2E installing published PyPI xirang==0.7.0 only."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-TARGET_VERSION = "0.6.0"
+TARGET_VERSION = "0.7.0"
 
 
 def _clean_env() -> dict[str, str]:

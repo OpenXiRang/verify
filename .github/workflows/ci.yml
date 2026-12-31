@@ -186,7 +186,7 @@ jobs:
           set -euo pipefail
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
-          pip install -q --break-system-packages -e ~/xr/xirang/packages/xirang-core -e ~/xr/xirang/packages/xirang-back -e ~/xr/xirang/packages/xirang-solve -e ~/xr/xirang/packages/xirang-gen -e ~/xr/xirang/packages/xirang-area -e ~/xr/xirang/packages/xirang-out -e ~/xr/xirang/packages/xirang-ws -e ~/xr/xirang/packages/xirang-flow -e ~/xr/xirang/packages/xirang
+          pip install -q --break-system-packages -e ~/xr/xirang
           for r in xrabi xrmath xrchan xrtrust xrphy amba tilelink wishbone avalon obi xbar bridge noc busprobe ucie ipmem ipirq iptimer ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel ipmedia ipnet rvcore aacore lacore mpcore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
@@ -195,6 +195,22 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/tools/oss-cad-suite/bin:$HOME/tools/bsc/bin:$PATH"
           python3 run_all.py --profiles formal_sim_ip,formal_oss_ip,formal_soc_ip,formal_noc,formal_core_ip,formal_domain_ip,formal_all_l4,formal_v3_prove,formal_b11,formal_w4,formal_contracts_buses,formal_commercial_cores
+      - name: Cache Lean 4 toolchain (v4.37.1)
+        id: lean-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.elan
+          key: elan-v4.37.1-${{ runner.os }}
+      - name: Install elan and Lean 4 v4.37.1
+        if: steps.lean-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.37.1 --no-modify-path
+      - name: Run Lean 4 zero-shadow lockstep and native TickIR proofs
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.elan/bin:$HOME/tools/oss-cad-suite/bin:$HOME/tools/spike/bin:$PATH"
+          python3 formal/run_lean4_zero_shadow.py
 
   arch-isa:
     runs-on: ubuntu-26.04
@@ -455,7 +471,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc g++ device-tree-compiler
-      - name: Run clean-room PyPI xirang & shoumu 0.6.0 black-box user E2E
+      - name: Run clean-room PyPI xirang 0.7.0 & shoumu 0.6.0 black-box user E2E
         run: python3 run_all.py --profiles pypi_e2e
 
   sdf-gls:
@@ -545,7 +561,7 @@ jobs:
           set -euo pipefail
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
-          pip install -q --break-system-packages -e ~/xr/xirang/packages/xirang-core -e ~/xr/xirang/packages/xirang-back -e ~/xr/xirang/packages/xirang-solve -e ~/xr/xirang/packages/xirang-gen -e ~/xr/xirang/packages/xirang-area -e ~/xr/xirang/packages/xirang-out -e ~/xr/xirang/packages/xirang-ws -e ~/xr/xirang/packages/xirang-flow -e ~/xr/xirang/packages/xirang
+          pip install -q --break-system-packages -e ~/xr/xirang
           for r in xrabi xrchan xrmath xrtrust xrphy amba tilelink wishbone avalon obi xbar bridge noc busprobe ucie ipaccel ipmem ipcoh ipirq iptimer ipsys ipdebug ipserial ipstorage ipnet rvcore aacore lacore mpcore xxcore examples; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done

@@ -40,11 +40,10 @@ def resolve_ams_rf_env() -> tuple[dict[str, str], pathlib.Path]:
 
 def ensure_xirang_imports(xr_repos: pathlib.Path) -> None:
     xr_dir = xr_repos.parent / "xirang"
-    if (xr_dir / "packages").is_dir():
-        for pkg in ("xirang-core", "xirang-back", "xirang-solve", "xirang-gen"):
-            p = str(xr_dir / "packages" / pkg / "src")
-            if p not in sys.path:
-                sys.path.insert(0, p)
+    if (xr_dir / "src").is_dir():
+        p = str(xr_dir / "src")
+        if p not in sys.path:
+            sys.path.insert(0, p)
 
 
 def check_gds_header(gds_path: pathlib.Path, expected_cell: str) -> None:
@@ -76,7 +75,7 @@ def parse_kv(out: str, *keys: str) -> dict[str, float]:
 
 
 def check_6view_parity(xr_repos: pathlib.Path) -> None:
-    from xirang_gen.macro_parity import check_macro_parity
+    from xirang.gen.macro_parity import check_macro_parity
     macros = ("bgr", "por", "comp", "sar_cdac", "rdac")
     for pdk in ("pdksky130", "pdkihp130"):
         adir = xr_repos / pdk / "analog"
@@ -227,8 +226,8 @@ quit
 
 
 def compile_stateful_ams_rtl(xr_repos: pathlib.Path, env: dict[str, str], wd: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
-    from xirang_core.manifest import Pkg
-    from xirang_gen.regmap import bsv as gen_regs_bsv
+    from xirang.core.manifest import Pkg
+    from xirang.gen.regmap import bsv as gen_regs_bsv
 
     bpath = [
         str(xr_repos / "xrabi/hwsrc"),
@@ -317,7 +316,7 @@ def compile_stateful_ams_rtl(xr_repos: pathlib.Path, env: dict[str, str], wd: pa
 
 
 def run_verilator_adc(vfile: pathlib.Path, wd: pathlib.Path, vref: float, env: dict[str, str], bsc_vlib: pathlib.Path) -> tuple[float, float, float, int, int, int]:
-    from xirang_back.spice_lvs import compute_fft_sndr_enob
+    from xirang.back.spice_lvs import compute_fft_sndr_enob
 
     wd.mkdir(parents=True, exist_ok=True)
     cpp = wd / "sim_adc.cpp"

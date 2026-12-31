@@ -40,11 +40,10 @@ def resolve_ams_rf_env() -> tuple[dict[str, str], pathlib.Path]:
 
 def ensure_xirang_imports(xr_repos: pathlib.Path) -> None:
     xr_dir = xr_repos.parent / "xirang"
-    if (xr_dir / "packages").is_dir():
-        for pkg in ("xirang-core", "xirang-back", "xirang-solve", "xirang-gen"):
-            p = str(xr_dir / "packages" / pkg / "src")
-            if p not in sys.path:
-                sys.path.insert(0, p)
+    if (xr_dir / "src").is_dir():
+        p = str(xr_dir / "src")
+        if p not in sys.path:
+            sys.path.insert(0, p)
 
 
 def check_gds_header(gds_path: pathlib.Path, expected_cell: str) -> None:
@@ -88,8 +87,8 @@ quit
 
 
 def check_7view_and_ngspice_rf(xr_repos: pathlib.Path) -> dict[str, float]:
-    from xirang_gen.macro_parity import check_macro_parity
-    from xirang_back.spice_lvs import RfSpiceRunner, estimate_iip3_dbm
+    from xirang.gen.macro_parity import check_macro_parity
+    from xirang.back.spice_lvs import RfSpiceRunner, estimate_iip3_dbm
 
     rf_dir = xr_repos / "pdkihp130/rf"
     for m in ("lna", "mixer", "vco", "pa"):
@@ -138,8 +137,8 @@ def check_7view_and_ngspice_rf(xr_repos: pathlib.Path) -> dict[str, float]:
 
 
 def compile_stateful_rf_chain(xr_repos: pathlib.Path, env: dict[str, str], wd: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
-    from xirang_core.manifest import Pkg
-    from xirang_gen.regmap import bsv as gen_regs_bsv
+    from xirang.core.manifest import Pkg
+    from xirang.gen.regmap import bsv as gen_regs_bsv
 
     bpath = [
         str(xr_repos / "xrabi/hwsrc"),
