@@ -13,35 +13,50 @@ from qemu_util import download, run_pty
 
 CACHE_ROOT = pathlib.Path(os.environ.get("XR_OS_CACHE", str(pathlib.Path.home() / ".cache/xr-os")))
 OPENKYLIN_URLS = [
+    "https://mirrors.aliyun.com/openkylin-cdimage/2.0-SP2/openKylin-Embedded-V2.0-SP2-Release-qemu-rva23.img.tar.gz",
     "https://mirrors.nju.edu.cn/openkylin-cdimage/2.0-SP2/openKylin-Embedded-V2.0-SP2-Release-qemu-rva23.img.tar.gz",
-    "https://mirrors.sjtug.sjtu.edu.cn/openkylin-cdimage/2.0-SP2/openKylin-Embedded-V2.0-SP2-Release-qemu-rva23.img.tar.gz",
 ]
+
+
+def fetch_openkylin_tarball(tarball: pathlib.Path, force: bool = False) -> None:
+    if force and tarball.exists():
+        tarball.unlink(missing_ok=True)
+    if tarball.exists():
+        return
+    last_err = None
+    for u in OPENKYLIN_URLS:
+        try:
+            download(u, tarball)
+            return
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"All openKylin mirrors failed: {last_err}")
 
 
 def main() -> int:
     cache = CACHE_ROOT / "openkylin"
     cache.mkdir(parents=True, exist_ok=True)
     tarball = cache / "openKylin-Embedded-V2.0-SP2-Release-qemu-rva23.img.tar.gz"
-    if not tarball.exists():
-        last_err = None
-        for u in OPENKYLIN_URLS:
-            try:
-                download(u, tarball)
-                break
-            except Exception as exc:
-                last_err = exc
-        else:
-            raise RuntimeError(f"All openKylin mirrors failed: {last_err}")
+    fetch_openkylin_tarball(tarball)
 
     ext = cache / "extracted"
     marker = ext / ".done"
     if not marker.exists():
-        if ext.exists():
-            shutil.rmtree(ext)
-        ext.mkdir(parents=True)
-        with tarfile.open(tarball, "r:gz") as tf:
-            tf.extractall(ext, filter="tar")
-        marker.write_text("ok\n", encoding="utf-8")
+        for retry in range(2):
+            if ext.exists():
+                shutil.rmtree(ext)
+            ext.mkdir(parents=True)
+            try:
+                with tarfile.open(tarball, "r:gz") as tf:
+                    tf.extractall(ext, filter="tar")
+                marker.write_text("ok\n", encoding="utf-8")
+                break
+            except (EOFError, tarfile.TarError, OSError) as exc:
+                print(f"[openkylin] extract failed ({exc}), re-downloading...", flush=True)
+                shutil.rmtree(ext, ignore_errors=True)
+                if retry == 1:
+                    raise
+                fetch_openkylin_tarball(tarball, force=True)
 
     files = list(ext.rglob("*"))
     print("[openkylin] extracted:", [p.name for p in files if p.is_file()], flush=True)

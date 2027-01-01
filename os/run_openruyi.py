@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Download and boot real openRuyi-Project/openRuyi-zero RISC-V initramfs on QEMU virt."""
+import json
 import os
 import pathlib
 import re
@@ -8,15 +9,25 @@ import subprocess
 import sys
 import tarfile
 import urllib.request
-import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from qemu_util import download, run_pty
 
 CACHE_ROOT = pathlib.Path(os.environ.get("XR_OS_CACHE", str(pathlib.Path.home() / ".cache/xr-os")))
-NIGHTLY_URL = "https://nightly.link/openRuyi-Project/openRuyi-zero/workflows/build/v2026.09/output.zip"
+RELEASES_API = "https://api.github.com/repos/openRuyi-Project/openRuyi-zero/releases"
+PINNED_TAG = "v27-LTS-Preview-RC0"
+PINNED_BASE_URL = f"https://github.com/openRuyi-Project/openRuyi-zero/releases/download/{PINNED_TAG}/openruyi-base.cpio.gz"
+PINNED_KERN_URL = f"https://github.com/openRuyi-Project/openRuyi-zero/releases/download/{PINNED_TAG}/openruyi-linux-lts-core-vmlinuz-6.18.67-2.1_1311.5.or"
 ALPINE_RV64_LATEST = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/riscv64/latest-releases.yaml"
+
+
+def _gh_headers() -> dict[str, str]:
+    headers = {"User-Agent": "OpenXiRang-Verify/1.0"}
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
 
 
 def ensure_alpine_vmlinuz(cache: pathlib.Path) -> pathlib.Path:
@@ -42,36 +53,81 @@ def ensure_alpine_vmlinuz(cache: pathlib.Path) -> pathlib.Path:
     return vmlinuz
 
 
+def _discover_release_assets() -> tuple[str | None, str | None]:
+    try:
+        req = urllib.request.Request(RELEASES_API, headers=_gh_headers())
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            releases = json.loads(resp.read().decode("utf-8"))
+        for rel in releases:
+            assets = rel.get("assets") or []
+            cpio_a = next((a for a in assets if "base.cpio" in a.get("name", "")), None)
+            kern_a = next(
+                (a for a in assets if "vmlinuz" in a.get("name", "") and "lts" in a.get("name", "")),
+                None,
+            ) or next(
+                (a for a in assets if "vmlinuz" in a.get("name", "")),
+                None,
+            )
+            if cpio_a:
+                return (
+                    kern_a.get("browser_download_url") if kern_a else None,
+                    cpio_a.get("browser_download_url"),
+                )
+    except Exception as exc:
+        print(f"[openruyi] release API discovery failed ({exc}), using pinned release", flush=True)
+    return PINNED_KERN_URL, PINNED_BASE_URL
+
+
 def ensure_openruyi_files(cache: pathlib.Path) -> tuple[pathlib.Path | None, pathlib.Path]:
     ext = cache / "extracted"
     marker = ext / ".done"
     if not marker.exists():
-        zip_path = cache / "output.zip"
-        if not zip_path.exists():
+        if ext.exists():
+            shutil.rmtree(ext)
+        ext.mkdir(parents=True)
+        headers = _gh_headers()
+        kern_url, cpio_url = _discover_release_assets()
+        downloaded = False
+        for k_u, c_u in [(kern_url, cpio_url), (PINNED_KERN_URL, PINNED_BASE_URL)]:
+            if not c_u:
+                continue
             try:
-                download(NIGHTLY_URL, zip_path)
-            except Exception:
-                if shutil.which("gh"):
-                    subprocess.run([
-                        "gh", "run", "download", "36552878832",
-                        "--repo", "openRuyi-Project/openRuyi-zero",
-                        "-n", "output", "-D", str(ext),
-                    ], check=True)
-                    marker.write_text("ok\n", encoding="utf-8")
-                else:
-                    raise
-        if zip_path.exists() and not marker.exists():
-            if ext.exists():
-                shutil.rmtree(ext)
-            ext.mkdir(parents=True)
-            with zipfile.ZipFile(zip_path) as zf:
-                zf.extractall(ext)
-            marker.write_text("ok\n", encoding="utf-8")
+                cpio_name = c_u.rsplit("/", 1)[-1]
+                download(c_u, ext / cpio_name, headers=headers)
+                if k_u:
+                    kern_name = k_u.rsplit("/", 1)[-1]
+                    download(k_u, ext / kern_name, headers=headers)
+                marker.write_text("ok\n", encoding="utf-8")
+                downloaded = True
+                break
+            except Exception as exc:
+                print(f"[openruyi] release download failed ({exc})", flush=True)
+                shutil.rmtree(ext, ignore_errors=True)
+                ext.mkdir(parents=True)
+        if not downloaded:
+            if shutil.which("gh"):
+                out = subprocess.check_output([
+                    "gh", "run", "list",
+                    "--repo", "openRuyi-Project/openRuyi-zero",
+                    "--status", "success",
+                    "--limit", "1",
+                    "--json", "databaseId",
+                    "-q", ".[0].databaseId",
+                ], text=True).strip()
+                assert out, "No successful upstream openRuyi-zero build run found"
+                subprocess.run([
+                    "gh", "run", "download", out,
+                    "--repo", "openRuyi-Project/openRuyi-zero",
+                    "-n", "output", "-D", str(ext),
+                ], check=True)
+                marker.write_text("ok\n", encoding="utf-8")
+            else:
+                raise RuntimeError("Failed to download openRuyi assets from releases or gh")
 
     files = sorted(p for p in ext.rglob("*") if p.is_file())
     cpio = next((p for p in files if "base.cpio" in p.name), None) or next((p for p in files if "cpio" in p.name), None)
     assert cpio is not None, f"No cpio/initrd in {ext}: {[p.name for p in files]}"
-    kern = next((p for p in files if "vmlinuz" in p.name and "lts" not in p.name), None) or next(
+    kern = next((p for p in files if "vmlinuz" in p.name and "lts" in p.name), None) or next(
         (p for p in files if "vmlinuz" in p.name or p.name.startswith(("Image", "uImage"))), None
     )
     return kern, cpio
@@ -94,7 +150,7 @@ def main() -> int:
     xr_init = overlay_dir / "xr_init"
     xr_init.write_text(
         """#!/bin/sh
-echo "OPENRUYI_ROOT_FILES=$(ls / | tr '\\n' ' ')"
+echo "OPENRUYI_ROOT_FILES=$(ls / | tr '\n' ' ')"
 cat /etc/os-release 2>/dev/null || true
 echo "OPENRUYI_RISCV64_PASS"
 /bin/busybox poweroff -f 2>/dev/null || /sbin/poweroff -f 2>/dev/null || true
@@ -103,7 +159,7 @@ echo "OPENRUYI_RISCV64_PASS"
     )
     xr_init.chmod(0o755)
     ov_cpio = subprocess.run(
-        ["sh", "-c", "printf 'xr_init\\n' | cpio -o -H newc --quiet | gzip -1"],
+        ["sh", "-c", "printf 'xr_init\n' | cpio -o -H newc --quiet | gzip -1"],
         cwd=overlay_dir, capture_output=True, check=True,
     ).stdout
 

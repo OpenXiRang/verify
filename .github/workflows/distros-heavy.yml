@@ -69,13 +69,13 @@ jobs:
               sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf clang lld dosfstools mtools mingw-w64 wine64 xvfb
               ;;
             ubuntu_systemd)
-              sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils qemu-efi-riscv64 dosfstools mtools
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils qemu-efi-riscv64 ipxe-qemu dosfstools mtools
               ;;
             buildroot)
               sudo apt-get install -y --no-install-recommends qemu-system-riscv make gcc g++ cpio unzip rsync bc file patch perl tar wget
               ;;
             openkylin)
-              sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils qemu-efi-riscv64 u-boot-qemu
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv qemu-utils qemu-efi-riscv64 u-boot-qemu ipxe-qemu
               ;;
             openruyi)
               sudo apt-get install -y --no-install-recommends qemu-system-riscv cpio
@@ -84,13 +84,13 @@ jobs:
               sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config libglib2.0-dev libfdt-dev libpixman-1-dev zlib1g-dev gcc-riscv64-linux-gnu python3-venv
               ;;
             freebsd)
-              sudo apt-get install -y --no-install-recommends qemu-system-riscv u-boot-qemu xz-utils
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv u-boot-qemu ipxe-qemu xz-utils
               ;;
             linux_nommu)
               sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-linux-gnu bc bison flex libssl-dev libelf-dev make
               ;;
             tgoskits_smoke)
-              sudo apt-get install -y --no-install-recommends qemu-system-riscv gcc-riscv64-unknown-elf pkg-config libudev-dev cmake clang curl
+              sudo apt-get install -y --no-install-recommends qemu-system-riscv ipxe-qemu gcc-riscv64-unknown-elf pkg-config libudev-dev cmake clang curl
               if ! command -v rustup >/dev/null 2>&1; then curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y; fi
               ;;
           esac

@@ -5,47 +5,97 @@ try:
     import pty
 except ImportError:
     pty = None  # type: ignore[assignment]
+import re
 import selectors
+import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 
-def download(url: str, dest: pathlib.Path, timeout: int = 60) -> pathlib.Path:
+def _verify_archive(path: pathlib.Path) -> None:
+    if path.name.endswith((".gz", ".tgz")) and shutil.which("gzip"):
+        subprocess.run(["gzip", "-t", str(path)], check=True, capture_output=True)
+
+
+def download(url: str, dest: pathlib.Path, timeout: int = 120, headers: dict[str, str] | None = None) -> pathlib.Path:
     if dest.exists() and dest.stat().st_size > 0:
-        return dest
+        try:
+            _verify_archive(dest)
+            return dest
+        except (subprocess.CalledProcessError, OSError) as exc:
+            print(f"Cached file {dest} failed integrity check ({exc}), re-downloading...", flush=True)
+            dest.unlink(missing_ok=True)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     print(f"Downloading {url} -> {dest}", flush=True)
     last_err: Exception | None = None
-    for attempt in range(1, 4):
+    for attempt in range(1, 6):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "OpenXiRang-Verify/1.0"})
-            downloaded = 0
-            last_log = time.monotonic()
-            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
-                while True:
-                    blk = resp.read(65536)
-                    if not blk:
-                        break
-                    out.write(blk)
-                    downloaded += len(blk)
-                    now = time.monotonic()
-                    if now - last_log >= 15.0:
-                        print(f"  ... {downloaded / (1024 * 1024):.1f} MiB downloaded", flush=True)
-                        last_log = now
+            req_headers = {"User-Agent": "OpenXiRang-Verify/1.0"}
+            if headers:
+                req_headers.update(headers)
+            offset = tmp.stat().st_size if tmp.exists() else 0
+            if offset > 0:
+                req_headers["Range"] = f"bytes={offset}-"
+            req = urllib.request.Request(url, headers=req_headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = getattr(resp, "status", 200)
+                if status == 206 and offset > 0:
+                    cr = resp.headers.get("Content-Range", "")
+                    m = re.search(r"/(\d+)$", cr)
+                    expected = int(m.group(1)) if m else None
+                    mode = "ab"
+                    downloaded = offset
+                else:
+                    cl = resp.headers.get("Content-Length")
+                    expected = int(cl) if (cl and cl.isdigit()) else None
+                    offset = 0
+                    mode = "wb"
+                    downloaded = 0
+                last_log = time.monotonic()
+                with open(tmp, mode) as out:
+                    while True:
+                        blk = resp.read(65536)
+                        if not blk:
+                            break
+                        out.write(blk)
+                        downloaded += len(blk)
+                        now = time.monotonic()
+                        if now - last_log >= 15.0:
+                            print(f"  ... {downloaded / (1024 * 1024):.1f} MiB downloaded", flush=True)
+                            last_log = now
+                if expected is not None and downloaded < expected:
+                    raise OSError(f"Incomplete read: {downloaded}/{expected} bytes")
+            try:
+                _verify_archive(tmp)
+            except (subprocess.CalledProcessError, OSError) as exc:
+                tmp.unlink(missing_ok=True)
+                raise OSError(f"Archive integrity check failed: {exc}") from exc
             tmp.replace(dest)
             return dest
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code == 416 and tmp.exists():
+                try:
+                    _verify_archive(tmp)
+                    tmp.replace(dest)
+                    return dest
+                except (subprocess.CalledProcessError, OSError):
+                    tmp.unlink(missing_ok=True)
+            elif exc.code in (404, 403, 410):
+                tmp.unlink(missing_ok=True)
+                break
         except Exception as exc:
             last_err = exc
-            if tmp.exists():
-                tmp.unlink()
-            if attempt < 3:
-                print(f"Download attempt {attempt} failed ({exc}), retrying...", flush=True)
-                time.sleep(2)
+        if attempt < 5:
+            print(f"Download attempt {attempt} failed ({last_err}), retrying...", flush=True)
+            time.sleep(2 * attempt)
+    tmp.unlink(missing_ok=True)
     raise RuntimeError(f"Failed to download {url}: {last_err}")
 
 
