@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clean-room external-user E2E installing published PyPI xirang==0.7.2 only."""
+"""Clean-room external-user E2E installing published PyPI xirang==0.7.4 only."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-TARGET_VERSION = "0.7.3"
+TARGET_VERSION = "0.7.4"
 
 
 def _clean_env() -> dict[str, str]:
@@ -87,6 +87,8 @@ def main() -> int:
         _run([ran, *p, "tree", "extgpio"], pkg, env)
         _run([ran, *p, "lock", "extgpio", "-o", str(pkg / "xirang.lock")], pkg, env)
         _run([ran, *p, "lint", "extgpio"], pkg, env)
+        chk_formal = _run([ran, "check", str(pkg), "--formal"], pkg, env).stdout
+        assert "PASS" in chk_formal and "regs=" in chk_formal, chk_formal
         solved = tmp / "solved.json"
         _run([ran, *p, "solve", "extgpio", "--json", "-o", str(solved)], pkg, env)
         assert json.loads(solved.read_text(encoding="utf-8"))

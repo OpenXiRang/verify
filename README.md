@@ -2,13 +2,13 @@
 
 <h1>verify</h1>
 
-<a href="https://github.com/OpenXiRang/xrspec"><img alt="spec" src="https://img.shields.io/badge/spec-v2.0.0-4C6A92?style=flat-square"></a>
+<a href="https://github.com/OpenXiRang/xrspec"><img alt="spec" src="https://img.shields.io/badge/spec-v2.1.0-4C6A92?style=flat-square"></a>
 <img alt="layer" src="https://img.shields.io/badge/layer-X--Verify-2E3440?style=flat-square">
 <a href="LICENSE-MIT"><img alt="MIT" src="https://img.shields.io/badge/MIT-5E81AC?style=flat-square"></a>
 <a href="LICENSE-APACHE"><img alt="Apache-2.0" src="https://img.shields.io/badge/Apache--2.0-6D8CB5?style=flat-square"></a>
 <a href="LICENSE-MULAN"><img alt="MulanPSL-2.0" src="https://img.shields.io/badge/MulanPSL--2.0-8FC6D6?style=flat-square"></a>
 
-<sub>Boot · Diff · Prove — OS, RTOS, 5-arch ISA, difftest, and unbounded formal verification.</sub>
+<sub>Boot · Diff · Prove - OS, RTOS, 5-arch ISA, difftest, and unbounded formal verification.</sub>
 
 </div>
 
@@ -31,7 +31,7 @@
 <tr><td align="center" valign="middle"><small><small>Boot, VMM &amp; Topo</small></small></td><td align="center" valign="middle"><small><small><code>boot_matrix</code> · <code>oss_vmm</code> · <code>nested_vmm</code> · <code>topo_amp</code> · <code>topo_noc</code> · <code>qemu11</code> · <code>sim_engines</code></small></small></td><td align="center" valign="middle"><small><small>OpenSBI/RustSBI/ACPI DSDT/U-Boot 2025.10 sha256+ FIT/4-arch EDK2 UEFI, RV-H Type-1 VMM, AMP/NoC, QEMU 11, Spike/gem5</small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>Difftest &amp; RTL Topo</small></small></td><td align="center" valign="middle"><small><small><code>difftest</code> · <code>difftest_gem5</code> · <code>multiarch</code> · <code>topo_ip_diff</code></small></small></td><td align="center" valign="middle"><small><small>5-ISA RTL vs Spike/QEMU/gem5, 5-ISA coherent CohBus/NoC SMP, compiled-RTL 2x2 NoC + mutant kill &amp; flagship/bridge/xbar assembly</small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>5-Arch ISA</small></small></td><td align="center" valign="middle"><small><small><code>arch_all</code></small></small></td><td align="center" valign="middle"><small><small>RV, LA, MP, AA, XX compliance &amp; extensions</small></small></td></tr>
-<tr><td align="center" valign="middle"><small><small>Formal &amp; Signoff</small></small></td><td align="center" valign="middle"><small><small><code>formal_v3_prove</code> · <code>formal_all_l4</code> · <code>sdf_gls</code></small></small></td><td align="center" valign="middle"><small><small>109/109 (79/79 script + pkg .sby) 100% unbounded <code>mode prove</code> (0 BMC) + 102 v3 proofs + 15/15 3-PDK PnR receipts + 42+ RTL mutation kills</small></small></td></tr>
+<tr><td align="center" valign="middle"><small><small>Formal &amp; Signoff</small></small></td><td align="center" valign="middle"><small><small><code>formal_v3_prove</code> · <code>formal_all_l4</code> · <code>sdf_gls</code></small></small></td><td align="center" valign="middle"><small><small>Zero-shadow <code>AssemblyIR x TickIR -&gt; Lean 4</code> (<code>OxrLean.BurchDill</code> 5-stage pipeline unbounded refinement + 4/4 kernel mutant kills + 11/11 HDL matrix) + 109/109 (79/79 script + pkg .sby) 100% unbounded <code>mode prove</code> (0 BMC) + 102 v3 proofs + 15/15 3-PDK PnR receipts + 42+ RTL mutation kills</small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>JTAG &amp; MKLink</small></small></td><td align="center" valign="middle"><small><small><code>jtag_debug</code> · <code>mklink_probe</code></small></small></td><td align="center" valign="middle"><small><small>IEEE 1149.1 <code>jtagenum</code>, OpenOCD, <code>gdb</code> RSP, unbounded TAP prove &amp; MIT MKLink CMSIS-DAPv2 + ShouMu SVD/safe-W1C/RTT</small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>ShouMu SDK</small></small></td><td align="center" valign="middle"><small><small><code>shoumu</code></small></small></td><td align="center" valign="middle"><small><small><code>dts</code>/<code>svd</code>/<code>zig</code>/<code>rustc</code> + <code>-Wall -Werror</code> C firmware on real <code>soc-mcu</code> Bluesim RTL</small></small></td></tr>
 <tr><td align="center" valign="middle"><small><small>EDA / MLVP / TSV</small></small></td><td align="center" valign="middle"><small><small><code>eda-mlvp-ci</code> (8/8)</small></small></td><td align="center" valign="middle"><small><small>Verilator, Verible, Yosys, SBY, cocotb, EBMC, Picker/Toffee/UCAgent, TSV lint/schema/join</small></small></td></tr>
