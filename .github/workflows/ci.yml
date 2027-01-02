@@ -469,11 +469,11 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           python-version: "3.14"
-      - name: Install C/C++ compilers and device-tree compiler
+      - name: Install C/C++ compilers, device-tree compiler, and Z3
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends gcc g++ device-tree-compiler
+          sudo apt-get install -y --no-install-recommends gcc g++ device-tree-compiler python3-z3
       - name: Run clean-room PyPI xirang 0.7.4 & shoumu 0.6.0 black-box user E2E
         run: python3 run_all.py --profiles pypi_e2e
 

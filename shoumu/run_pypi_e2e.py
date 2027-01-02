@@ -23,7 +23,14 @@ def _clean_env() -> dict[str, str]:
 
 def _run(args: list[str], cwd: pathlib.Path, env: dict[str, str], check: bool = True) -> subprocess.CompletedProcess[str]:
     print("+", " ".join(args), flush=True)
-    return subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=check, timeout=180)
+    res = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=False, timeout=180)
+    if check and res.returncode != 0:
+        if res.stdout:
+            print(res.stdout, flush=True)
+        if res.stderr:
+            print(res.stderr, file=sys.stderr, flush=True)
+        raise subprocess.CalledProcessError(res.returncode, args, output=res.stdout, stderr=res.stderr)
+    return res
 
 
 def _lsp_frame(msg: dict[str, object]) -> bytes:
