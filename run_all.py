@@ -124,6 +124,7 @@ SUITES: dict[str, list[str]] = {
     "bsdrp": [sys.executable, str(ROOT / "nos/run_bsdrp.py")],
     "opnsense": [sys.executable, str(ROOT / "nos/run_opnsense.py")],
     "vyos": [sys.executable, str(ROOT / "nos/run_vyos.py")],
+    "proxmox_ve": [sys.executable, str(ROOT / "os/run_proxmox_ve.py")],
 }
 
 PRESETS: dict[str, list[str]] = {
@@ -182,7 +183,7 @@ PRESETS: dict[str, list[str]] = {
         "android", "reactos_nt", "windows_native", "macos_native",
     ],
     "ecosystem_os_nos": [
-        "openharmony_std", "redox", "plan9_9front", "haiku", "illumos", "bsdrp", "opnsense", "vyos",
+        "openharmony_std", "proxmox_ve", "redox", "plan9_9front", "haiku", "illumos", "bsdrp", "opnsense", "vyos",
     ],
     "fast": [
         "vhdl", "opensbi", "rustsbi", "drivers", "freertos", "threadx",

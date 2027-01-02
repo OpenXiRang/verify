@@ -19,6 +19,7 @@ jobs:
       matrix:
         suite:
           - openharmony_std
+          - proxmox_ve
           - redox
           - plan9_9front
           - haiku
@@ -43,6 +44,6 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf zstd xz-utils bzip2 7zip libarchive-tools unzip curl xorriso genisoimage
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils dosfstools mtools ovmf zstd xz-utils bzip2 7zip libarchive-tools unzip curl xorriso genisoimage
       - name: Run ${{ matrix.suite }} verification suite
         run: python3 run_all.py --profiles "${{ matrix.suite }}"
