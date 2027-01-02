@@ -127,7 +127,7 @@ jobs:
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
           git clone --depth=1 https://github.com/OpenXiRang/shoumu.git ~/xr/shoumu
-          for r in xrabi xrmath xrchan xrtrust xrphy amba rvcore aacore lacore mpcore xxcore; do
+          for r in fpgatarget xrabi xrmath xrchan xrtrust xrphy amba rvcore aacore lacore mpcore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
           git clone --depth=1 --recursive https://github.com/OpenXiRang/la500.git "$HOME/xr/repos/la500"
@@ -187,7 +187,7 @@ jobs:
           mkdir -p ~/xr/repos
           git clone --depth=1 https://github.com/OpenXiRang/xirang.git ~/xr/xirang
           pip install -q --break-system-packages -e ~/xr/xirang amaranth
-          for r in xrabi xrmath xrchan xrtrust xrphy amba tilelink wishbone avalon obi xbar bridge noc busprobe ucie ipmem ipirq iptimer ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel ipmedia ipnet rvcore aacore lacore mpcore xxcore; do
+          for r in fpgatarget xrabi xrmath xrchan xrtrust xrphy amba tilelink wishbone avalon obi xbar bridge noc busprobe ucie ipmem ipirq iptimer ipsys ipstorage ipcoh ipsec ipdebug ipserial ipaccel ipmedia ipnet rvcore aacore lacore mpcore xxcore; do
             git clone --depth=1 "https://github.com/OpenXiRang/$r.git" "$HOME/xr/repos/$r"
           done
       - name: Run SBY formal verification and mutation-kill suite
@@ -214,6 +214,10 @@ jobs:
           python3 formal/run_rvcore_sail_refinement.py
           python3 formal/run_11hdl_tickir_matrix.py
           python3 formal/run_burch_dill_refinement.py
+          python3 formal/run_cohdir_lean4_refinement.py
+          python3 formal/run_ooorob_lean4_refinement.py
+          python3 formal/run_solver_scaling_bench.py
+          python3 fpga/run_fpga_boards_presilicon.py
 
   arch-isa:
     runs-on: ubuntu-26.04
@@ -474,7 +478,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc g++ device-tree-compiler python3-z3
-      - name: Run clean-room PyPI xirang 0.7.4 & shoumu 0.6.0 black-box user E2E
+      - name: Run clean-room PyPI xirang 0.7.5 & shoumu 0.6.0 black-box user E2E
         run: python3 run_all.py --profiles pypi_e2e
 
   sdf-gls:

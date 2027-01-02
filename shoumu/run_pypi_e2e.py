@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clean-room external-user E2E installing published PyPI xirang==0.7.4 only."""
+"""Clean-room external-user E2E installing published PyPI xirang==0.7.5 only."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-TARGET_VERSION = "0.7.4"
+TARGET_VERSION = "0.7.5"
 
 
 def _clean_env() -> dict[str, str]:
@@ -101,6 +101,19 @@ def main() -> int:
         assert json.loads(solved.read_text(encoding="utf-8"))
         schema_out = _run([ran, "schema", "--pkg", str(pkg)], pkg, env).stdout
         assert "2020-12" in schema_out, schema_out[:300]
+        bga_board = tmp / "bga_board.yaml"
+        bga_board.write_text(
+            "board: ax7203\npart: xc7a200tfbg484-2\nclocks:\n  - {name: sys_clk, port: sys_clk_p, mhz: 200.0}\n"
+            "pins:\n  sys_clk_p: {pin: R4, iostandard: DIFF_SSTL15}\n  sys_clk_n: {pin: T4, iostandard: DIFF_SSTL15}\n"
+            "  rst_n: {pin: T6, iostandard: LVCMOS15}\n",
+            encoding="utf-8",
+        )
+        ip_yml = pkg / "ip.yaml"
+        orig_ip = ip_yml.read_text(encoding="utf-8")
+        ip_yml.write_text(orig_ip + f"\npinout:\n  from: {bga_board}\n", encoding="utf-8")
+        xdc_out = _run([ran, *p, "export", "extgpio", "-f", "xdc"], pkg, env).stdout
+        ip_yml.write_text(orig_ip, encoding="utf-8")
+        assert "PACKAGE_PIN R4 [get_ports {sys_clk_p}]" in xdc_out and "PR4" not in xdc_out, xdc_out
         gen_dir = tmp / "gen"
         _run([ran, *p, "gen", "extgpio", "-o", str(gen_dir), "--tb"], pkg, env)
         assert any(gen_dir.iterdir())
@@ -202,7 +215,7 @@ def main() -> int:
                 proc.kill()
                 proc.wait(timeout=5)
 
-    print("[pypi_e2e] PYPI_XIRANG_0_7_3_BLACKBOX_E2E_PASS", flush=True)
+    print("[pypi_e2e] PYPI_XIRANG_0_7_5_BLACKBOX_E2E_PASS", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="smu_pypi_e2e_") as td2:
         tmp2 = pathlib.Path(td2)
